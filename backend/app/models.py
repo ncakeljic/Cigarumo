@@ -85,6 +85,8 @@ class Cigar(SQLModel, table=True):
     image_file: Optional[str] = None
     facts_json: Optional[str] = None  # alle Fakten roh, falls neue Felder auftauchen
     delisted: bool = False
+    # True = nur auf der Wunschliste gemerkt, (noch) nicht Teil der Sammlung
+    wish_only: Optional[bool] = None
     created_at: dt.datetime = Field(default_factory=now)
 
 
@@ -179,4 +181,8 @@ class GameRound(AromaMixin, table=True):
     name: Optional[str] = None
     truth_json: Optional[str] = None  # Vergleichswerte zum Zeitpunkt der Runde
     played_at: dt.datetime = Field(default_factory=now)
-    score: int = 0  # 0-100
+    score: int = 0  # 0-100, Gesamtwertung = Mittel aus score_abs und score_rel
+    score_abs: Optional[int] = None  # 0-100: wie nah die einzelnen Werte liegen
+    score_rel: Optional[int] = None  # 0-100: wie gut die Form des Profils passt (Korrelation)
+    # None/"draw" = selbst zeichnen (Profi); "easy"/"medium"/"hard" = richtiges Diagramm auswählen
+    mode: Optional[str] = None

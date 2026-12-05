@@ -374,6 +374,7 @@ async def import_sampler(name: str, url: str | None, price: float | None, items:
             with Session(engine) as s:
                 existing = s.exec(select(Cigar).where(Cigar.cw_variant_id == variant_id)).first()
             cigar_id = existing.id if existing else await add_or_refresh(u)
+            mark_in_collection(cigar_id)
             with Session(engine) as s:
                 hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == cigar_id)).first() \
                     or HumidorItem(cigar_id=cigar_id)
@@ -395,3 +396,37 @@ async def import_sampler(name: str, url: str | None, price: float | None, items:
                             items_json=json.dumps(results, ensure_ascii=False)))
         s.commit()
     return results
+
+
+# ---------------------------------------------------------------- Wunschliste
+
+def mark_in_collection(cigar_id: int) -> None:
+    with Session(engine) as s:
+        c = s.get(Cigar, cigar_id)
+        if c and c.wish_only:
+            c.wish_only = False
+            s.add(c)
+            s.commit()
+
+
+async def add_to_wishlist(url: str) -> dict:
+    """Merkt eine Zigarre. Neue Zigarren werden geladen, aber nur als Wunschliste-Eintrag geführt."""
+    url = normalize_url(url)
+    if url_kind(url) != "variant":
+        raise ValueError("Bitte ein einzelnes Format wählen (keine Serie, kein Sampler)")
+    _, variant_id = ids_from_url(url)
+    with Session(engine) as s:
+        existing = s.exec(select(Cigar).where(Cigar.cw_variant_id == variant_id)).first()
+        existing_id = existing.id if existing else None
+    cigar_id = existing_id or await add_or_refresh(url)
+    with Session(engine) as s:
+        c = s.get(Cigar, cigar_id)
+        if not existing_id:
+            c.wish_only = True
+            s.add(c)
+        hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == cigar_id)).first() \
+            or HumidorItem(cigar_id=cigar_id, quantity=0)
+        hum.wish = True
+        s.add(hum)
+        s.commit()
+        return {"id": cigar_id, "name": c.name, "new": not existing_id}

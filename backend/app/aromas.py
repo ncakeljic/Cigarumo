@@ -26,11 +26,15 @@ PROP_LABELS = {
 }
 
 SCALE_MAX = 8
+# cigarworld vergibt Aromawerte von 1 bis 8; eine 0 kommt in gültigen Profilen nicht vor
+# (Stichprobe 12/2026: 17 Durchschnitts- und 116 Rezensionsprofile, kleinster Wert 1).
+# Eine reine Nullfolge bedeutet „nicht bewertet“.
+AROMA_MIN = 1
 
 
 def decode_digits(code: str | None, keys: list[str]) -> dict[str, int] | None:
     """'442254365234' -> {'holz': 4, ...}; None wenn leer oder ungültig."""
-    if not code or len(code) != len(keys) or not code.isdigit():
+    if not code or len(code) != len(keys) or not code.isdigit() or set(code) == {"0"}:
         return None
     return {k: int(c) for k, c in zip(keys, code)}
 

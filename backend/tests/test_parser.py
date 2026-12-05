@@ -165,3 +165,69 @@ def test_sampler_names_only():
         ("Rocky Patel Vintage 1999 Connecticut", 1, None),
         ("Rocky Patel Sun Grown", 2, None),
     ]
+
+
+def test_client_retries_on_429(monkeypatch):
+    import asyncio
+    import httpx
+    from app.scraper import client
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) < 2:
+            return httpx.Response(429, text="PageViewCount restriction", headers={"Retry-After": "0"})
+        return httpx.Response(200, text="ok")
+
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(client.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    monkeypatch.setattr(client.config, "CW_MIN_INTERVAL", 0)
+    sleeps = []
+
+    async def fake_sleep(s):
+        sleeps.append(s)
+    monkeypatch.setattr(client.asyncio, "sleep", fake_sleep)
+    assert asyncio.run(client.fetch("https://www.cigarworld.de/x")) == "ok"
+    assert len(calls) == 2 and 6.0 in sleeps
+
+
+def test_zero_profile_means_not_rated():
+    from app.aromas import AROMA_KEYS, decode_digits
+    assert decode_digits("000000000000", AROMA_KEYS) is None
+    assert decode_digits("00000000", AROMA_KEYS) is None
+
+
+def test_score_guess_absolute_vs_relative():
+    from app.api_extra import score_guess
+    from app.aromas import AROMA_KEYS
+    truth = dict(zip(AROMA_KEYS, [4, 4, 2, 2, 5, 4, 3, 6, 5, 2, 3, 4]))
+    shifted = {k: v + 2 for k, v in truth.items()}  # Form stimmt, alles 2 zu hoch
+    r = score_guess(shifted, truth)
+    assert r["score_rel"] == 100 and r["score_abs"] == 50 and r["score"] == 75 and r["level_diff"] == 2.0
+    flat = {k: 4 for k in AROMA_KEYS}  # Mittelwert ungefähr richtig, aber keine Form
+    r = score_guess(flat, truth)
+    assert r["score_rel"] == 0 and r["score_abs"] > 60
+    inverted = {k: 9 - v for k, v in truth.items()}
+    assert score_guess(inverted, truth)["score_rel"] == 0
+
+
+def test_build_choices_levels():
+    import random
+    from app.api_extra import build_choices, similarity
+    from app.aromas import AROMA_KEYS
+    truth = dict(zip(AROMA_KEYS, [4, 4, 2, 2, 5, 4, 3, 6, 5, 2, 3, 4]))
+    rng = random.Random(1)
+    pool = []
+    for i in range(40):  # realistische, unterschiedlich nahe Profile
+        pool.append({"aromas": {k: max(1, min(8, v + rng.choice([-3, -2, -1, 0, 1, 2, 3]))) for k, v in truth.items()}, "name": f"p{i}"})
+    for level, n in (("easy", 2), ("medium", 3), ("hard", 5)):
+        ch = build_choices(truth, pool, level, random.Random(2))
+        assert len(ch) == n
+        keys = {tuple(c["aromas"][k] for k in AROMA_KEYS) for c in ch}
+        assert len(keys) == n and tuple(truth[k] for k in AROMA_KEYS) not in keys
+    easy = [similarity(truth, c["aromas"]) for c in build_choices(truth, pool, "easy", random.Random(3))]
+    hard = [similarity(truth, c["aromas"]) for c in build_choices(truth, pool, "hard", random.Random(3))]
+    assert max(easy) < min(hard)
+    # leerer Pool: künstliche Varianten füllen auf
+    assert len(build_choices(truth, [], "hard", random.Random(4))) == 5

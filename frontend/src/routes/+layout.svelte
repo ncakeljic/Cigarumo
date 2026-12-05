@@ -15,8 +15,9 @@
   const links = [
     { href: '/', label: 'Sammlung', icon: 'M4 5h16M4 12h16M4 19h16' },
     { href: '/add', label: 'Hinzufügen', icon: 'M12 5v14M5 12h14' },
+    { href: '/wunschliste', label: 'Wunschliste', short: 'Merkliste', icon: 'M12 3l2.8 5.7l6.2.9l-4.5 4.4l1.1 6.2L12 17.3l-5.6 2.9l1.1-6.2L3 9.6l6.2-.9z' },
     { href: '/spiel', label: 'Aroma-Spiel', short: 'Spiel', icon: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 3v18M3 12h18' },
-    { href: '/compare', label: 'Vergleich', icon: 'M8 4v16M16 4v16M4 8h8M12 16h8' },
+    { href: '/compare', label: 'Vergleich', icon: 'M8 4v16M16 4v16M4 8h8M12 16h8', desktopOnly: true },
     { href: '/einstellungen', label: 'Einstellungen', short: 'Mehr', icon: 'M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' }
   ];
   const active = (href) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
@@ -46,7 +47,7 @@
 {#if statsOpen}<HumidorStats onclose={() => (statsOpen = false)} />{/if}
 
 <nav class="bottom" aria-label="Hauptnavigation">
-  {#each links as l}
+  {#each links.filter((l) => !l.desktopOnly) as l}
     <a href={l.href} class:active={active(l.href)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d={l.icon} /></svg>
       <span>{l.short ?? l.label}</span>

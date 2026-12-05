@@ -1,12 +1,13 @@
 <script>
   // Vorschau eines Samplers: pro Zigarre Original oder Ersatz wählen, Zuordnung prüfen, übernehmen.
+  import { untrack } from 'svelte';
   import { api, euro, CW } from './api.js';
 
   let { sampler, oncancel } = $props();
 
   // Arbeitskopie je Eintrag
   let rows = $state(
-    sampler.items.map((it) => ({
+    untrack(() => sampler.items).map((it) => ({
       ...it,
       include: true,
       use: it.use,

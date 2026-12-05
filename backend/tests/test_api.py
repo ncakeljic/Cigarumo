@@ -144,11 +144,13 @@ def test_similar_game_settings_status_backup(client):
     truth_guess = {"holz": 4, "pfeffer": 4, "gras": 2, "frucht": 2, "creme": 5, "suess": 4,
                    "nuss": 3, "schoko": 6, "kaffee": 5, "toast": 2, "leder": 3, "erde": 4}
     r = client.post(f"/api/game/{a}/guess", json={"aromas": truth_guess}).json()
-    assert r["score"] == 100 and len(r["hits"]) == 12
+    assert r["score"] == 100 and r["score_abs"] == 100 and r["score_rel"] == 100 and len(r["hits"]) == 12
+    assert r["top3_hits"] == 3
     r2 = client.post(f"/api/game/{a}/guess", json={"aromas": {k: 0 for k in truth_guess}}).json()
     assert r2["score"] < 30 and r2["previous_best"] == 100
     st = client.get("/api/game/stats").json()
-    assert st["rounds"] == 2 and st["best"] == 100 and st["per_aroma"]["schoko"] == -3.0
+    assert st["rounds"] == 2 and st["best"] == 100 and st["per_aroma"]["schoko"] == -2.5  # 0 wird auf 1 angehoben
+    assert st["avg_abs"] is not None and st["avg_rel"] is not None
 
     # Einstellungen
     assert client.get("/api/settings").json()["theme"] == "system"
@@ -203,3 +205,34 @@ def test_remote_game_and_humidor_stats(client, monkeypatch):
     assert filler["Honduras"] >= 1.5 and filler["Nicaragua"] >= 1.5  # gleichmäßig aufgeteilt
     assert round(sum(x["share"] for x in dists["country"])) == 100
     assert st["value_pieces"] < st["pieces"]
+
+
+def test_wishlist(client):
+    friend = "https://www.cigarworld.de/zigarren/nicaragua/freund-tipp-toro-93333333_44444"
+    r = client.post("/api/wishlist", json={"url": friend}).json()
+    assert r["new"] is True
+    c = next(x for x in client.get("/api/cigars").json() if x["id"] == r["id"])
+    assert c["wish_only"] is True and c["wish"] is True and c["stock"] == 0
+    # nochmal merken: keine Dublette
+    assert client.post("/api/wishlist", json={"url": friend}).json() == {**r, "new": False}
+    # gekauft -> gehört zur Sammlung
+    client.put(f"/api/cigars/{r['id']}/humidor", json={"quantity": 2, "wish": False})
+    c = next(x for x in client.get("/api/cigars").json() if x["id"] == r["id"])
+    assert c["wish_only"] is False and c["stock"] == 2 and c["wish"] is False
+    assert client.post("/api/wishlist", json={"url": friend.replace("_44444", "")}).status_code == 400
+
+
+def test_choice_mode(client):
+    a = client.post("/api/cigars", json={"url": URL}).json()["id"]
+    for level, n in (("easy", 3), ("medium", 4), ("hard", 6)):
+        r = client.get(f"/api/game/{a}/choices", params={"level": level}).json()
+        assert len(r["options"]) == n and "correct" not in r["options"][0]
+    r = client.get(f"/api/game/{a}/choices", params={"level": "hard"}).json()
+    # richtige Antwort durch Probieren: erste Antwort auswerten
+    res = client.post(f"/api/game/choice/{r['round']}", json={"token": r["options"][0]["token"]}).json()
+    assert res["answer"] in {o["token"] for o in r["options"]}
+    assert sum(1 for o in res["options"] if o["correct"]) == 1
+    assert client.post(f"/api/game/choice/{r['round']}", json={"token": "x"}).status_code == 410
+    st = client.get("/api/game/stats").json()
+    assert st["levels"]["hard"]["rounds"] >= 1
+    assert client.get(f"/api/game/{a}/choices", params={"level": "x"}).status_code == 400

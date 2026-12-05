@@ -51,6 +51,14 @@ def _price_history(snaps: list[Snapshot]) -> list[dict]:
     return list(by_day.values())
 
 
+def _join_collection(s: Session, cigar_id: int) -> None:
+    """Geraucht oder gekauft: Zigarre gehört ab jetzt zur Sammlung (nicht mehr nur Wunschliste)."""
+    c = s.get(Cigar, cigar_id)
+    if c and c.wish_only:
+        c.wish_only = False
+        s.add(c)
+
+
 def _session_dict(x: SmokeSession) -> dict:
     d = x.model_dump(exclude={f"aroma_{k}" for k in AROMA_KEYS})
     d["aromas"] = aroma_from_row(x)
@@ -66,8 +74,12 @@ def _cigar_summary(s: Session, c: Cigar) -> dict:
         .where(SmokeSession.cigar_id == c.id)
     ).one()
     hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == c.id)).first()
+    first = s.exec(
+        select(Snapshot.price_single).where(Snapshot.cigar_id == c.id, Snapshot.price_single.is_not(None))
+        .order_by(Snapshot.fetched_at, Snapshot.id)
+    ).first()
     return {
-        "id": c.id, "name": c.name, "brand": brand.name if brand else None,
+        "id": c.id, "name": c.name, "price_first": first, "brand": brand.name if brand else None,
         "series": series.name if series else None, "format": c.format_name,
         "country": c.country, "ring_gauge": c.ring_gauge, "length_cm": c.length_cm,
         "image": f"/images/{c.image_file}" if c.image_file else None,
@@ -78,7 +90,7 @@ def _cigar_summary(s: Session, c: Cigar) -> dict:
         "sessions": stats[0], "my_rating": round(stats[1], 1) if stats[1] else None,
         "last_smoked": stats[2], "stock": hum.quantity if hum else 0,
         "wish": hum.wish if hum else False, "delisted": c.delisted,
-        "linked": bool(c.cw_url), "created_at": c.created_at,
+        "linked": bool(c.cw_url), "created_at": c.created_at, "wish_only": bool(c.wish_only),
         "wrapper": c.wrapper_property, "wrapper_country": c.wrapper_country,
         "purchase_price": hum.purchase_price if hum else None,
         "aroma_source": snap.source if snap else None,
@@ -174,7 +186,21 @@ async def add_cigar(body: UrlIn):
         raise HTTPException(404, "Seite bei cigarworld nicht gefunden")
     except ParseError as e:
         raise HTTPException(502, f"Seite konnte nicht gelesen werden: {e}")
+    services.mark_in_collection(cigar_id)
     return {"id": cigar_id}
+
+
+@router.post("/wishlist")
+async def add_to_wishlist(body: UrlIn):
+    """Zigarre merken, ohne sie in die Sammlung aufzunehmen (z. B. Empfehlung von Freunden)."""
+    try:
+        return await services.add_to_wishlist(body.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, "Seite bei cigarworld nicht gefunden")
+    except ParseError as e:
+        raise HTTPException(502, f"Seite konnte nicht gelesen werden: {e}")
 
 
 @router.get("/cigars/{cigar_id}")
@@ -278,6 +304,7 @@ def add_session(cigar_id: int, body: SessionIn, s: Session = SessionDep):
     x = SmokeSession(cigar_id=cigar_id)
     _apply_session(x, body)
     s.add(x)
+    _join_collection(s, cigar_id)
     if body.take_from_humidor:
         hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == cigar_id)).first()
         if hum and hum.quantity > 0:
@@ -327,9 +354,11 @@ def set_humidor(cigar_id: int, body: HumidorIn, s: Session = SessionDep):
         raise HTTPException(404, "Zigarre nicht gefunden")
     hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == cigar_id)).first()
     hum = hum or HumidorItem(cigar_id=cigar_id)
-    for k, v in body.model_dump().items():
+    for k, v in body.model_dump(exclude_unset=True).items():  # nur mitgeschickte Felder ändern
         setattr(hum, k, v)
     s.add(hum)
+    if hum.quantity > 0:
+        _join_collection(s, cigar_id)
     s.commit()
     s.refresh(hum)
     return hum.model_dump()

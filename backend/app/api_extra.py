@@ -1,5 +1,7 @@
 """Weitere API-Bereiche: ähnliche Zigarren, Aroma-Spiel, Einstellungen, Status, Komplett-Backup, Jobs."""
 import asyncio
+import random
+import secrets
 import datetime as dt
 import json
 import shutil
@@ -15,7 +17,7 @@ from sqlmodel import Session, func, select
 from starlette.background import BackgroundTask
 
 from . import config, db, services
-from .aromas import AROMA_KEYS, aroma_fields, aroma_from_row
+from .aromas import AROMA_KEYS, AROMA_MIN, aroma_fields, aroma_from_row
 from .models import (Brand, CatalogEntry, Cigar, GameRound, HumidorItem, Meta,
                      Review, Series, SmokeSession, Snapshot)
 
@@ -126,17 +128,49 @@ class GuessIn(BaseModel):
     aromas: dict[str, int]
 
 
-def _score_round(s: Session, truth: dict, source: str, guess_in: dict, prev_filter, round_fields: dict) -> dict:
-    guess = {k: max(0, min(8, int(guess_in.get(k, 0)))) for k in AROMA_KEYS}
+def score_guess(guess: dict, truth: dict) -> dict:
+    """Bewertet eine Schätzung auf zwei Arten.
+
+    - absolut: mittlere Abweichung pro Aroma; 0 daneben = 100, im Schnitt 4 Punkte daneben = 0
+    - relativ: Pearson-Korrelation der 12 Werte (passt die Form – was stark, was schwach ist –,
+      auch wenn alles insgesamt zu hoch oder zu niedrig geschätzt wurde); r ≤ 0 = 0, r = 1 = 100
+    Gesamt = Mittel aus beiden. Dazu: wie viele der 3 stärksten Aromen in Deinen Top 3 sind.
+    """
+    g = [guess[k] for k in AROMA_KEYS]
+    t = [truth[k] for k in AROMA_KEYS]
+    n = len(g)
+    mad = sum(abs(a - b) for a, b in zip(g, t)) / n
+    score_abs = round(max(0.0, 1 - mad / 4) * 100)
+    mg, mt = sum(g) / n, sum(t) / n
+    cov = sum((a - mg) * (b - mt) for a, b in zip(g, t))
+    vg = sum((a - mg) ** 2 for a in g)
+    vt = sum((b - mt) ** 2 for b in t)
+    if vg == 0 or vt == 0:
+        r = 1.0 if vg == vt == 0 else 0.0  # alles gleich geschätzt: keine Form erkennbar
+    else:
+        r = cov / (vg * vt) ** 0.5
+    score_rel = round(max(0.0, r) * 100)
+    top = lambda d: set(sorted(AROMA_KEYS, key=lambda k: -d[k])[:3])  # noqa: E731
     diffs = {k: guess[k] - truth[k] for k in AROMA_KEYS}
-    mad = sum(abs(v) for v in diffs.values()) / len(AROMA_KEYS)
-    score = round(max(0.0, 1 - mad / 4) * 100)  # 0 Abweichung = 100, Ø 4 Punkte daneben = 0
-    best = s.exec(select(func.max(GameRound.score)).where(prev_filter)).one()
-    s.add(GameRound(score=score, truth_json=json.dumps(truth), **round_fields, **aroma_fields(guess)))
+    return {
+        "score": round((score_abs + score_rel) / 2), "score_abs": score_abs, "score_rel": score_rel,
+        "correlation": round(r, 2), "mean_abs_diff": round(mad, 2),
+        "level_diff": round(mg - mt, 1),  # >0: insgesamt zu hoch geschätzt
+        "top3_hits": len(top(guess) & top(truth)), "diffs": diffs,
+        "hits": [k for k, v in diffs.items() if abs(v) <= 1],
+    }
+
+
+def _score_round(s: Session, truth: dict, source: str, guess_in: dict, prev_filter, round_fields: dict) -> dict:
+    guess = {k: max(AROMA_MIN, min(8, int(guess_in.get(k, AROMA_MIN)))) for k in AROMA_KEYS}
+    sc = score_guess(guess, truth)
+    best = s.exec(select(func.max(GameRound.score)).where(
+        prev_filter, GameRound.mode.is_(None) | (GameRound.mode == "draw"))).one()
+    s.add(GameRound(score=sc["score"], score_abs=sc["score_abs"], score_rel=sc["score_rel"],
+                    truth_json=json.dumps(truth), **round_fields, **aroma_fields(guess)))
     s.commit()
-    return {"truth": truth, "source": source, "guess": guess, "diffs": diffs, "score": score,
-            "hits": [k for k, v in diffs.items() if abs(v) <= 1], "previous_best": best,
-            "dominant": sorted(AROMA_KEYS, key=lambda k: -truth[k])[:3]}
+    return {"truth": truth, "source": source, "guess": guess, "previous_best": best,
+            "dominant": sorted(AROMA_KEYS, key=lambda k: -truth[k])[:3], **sc}
 
 
 @router.post("/game/{cigar_id}/guess")
@@ -158,11 +192,172 @@ def game_remote_guess(variant_id: str, body: GuessIn, s: Session = SessionDep):
                         {"cw_variant_id": variant_id, "name": info["name"]})
 
 
+
+# ---- Auswahlmodus: welches von mehreren Diagrammen gehört zur Zigarre?
+
+LEVELS = {
+    # Anzahl Diagramme und gewünschte Ähnlichkeit der Ablenker (0..1, siehe similarity)
+    "easy": {"label": "Leicht", "options": 3, "band": (0.0, 0.80)},
+    "medium": {"label": "Mittel", "options": 4, "band": (0.78, 0.88)},
+    "hard": {"label": "Schwer", "options": 6, "band": (0.86, 0.985)},
+}
+_choice_rounds: dict[str, dict] = {}
+
+
+def _distractor_pool(s: Session, exclude_cigar: Optional[int], exclude_variant: Optional[str]) -> list[dict]:
+    """Echte Profile als Ablenker: andere Zigarren der Sammlung und einzelne Rezensionsprofile."""
+    pool = []
+    for c in s.exec(select(Cigar)).all():
+        if c.id == exclude_cigar or (exclude_variant and c.cw_variant_id == exclude_variant):
+            continue
+        prof = _profile(s, c.id)[0]
+        if prof:
+            pool.append({"aromas": prof, "name": c.name})
+    for r in s.exec(select(Review)).all():
+        if r.cigar_id == exclude_cigar:
+            continue
+        prof = aroma_from_row(r)
+        if prof and all(v is not None and v >= AROMA_MIN for v in prof.values()):
+            c = s.get(Cigar, r.cigar_id)
+            pool.append({"aromas": prof, "name": f"Einzelbewertung zu {c.name}" if c else "Einzelbewertung"})
+    return pool
+
+
+def _variant_of(truth: dict, rng, changes: int, step: int) -> dict:
+    """Künstliche Variante: einige Aromen um ±step verschoben (für sehr ähnliche Ablenker)."""
+    v = dict(truth)
+    for k in rng.sample(AROMA_KEYS, changes):
+        delta = rng.choice([-step, step])
+        v[k] = max(AROMA_MIN, min(8, v[k] + delta))
+    return v
+
+
+def build_choices(truth: dict, pool: list[dict], level: str, rng) -> list[dict]:
+    cfg = LEVELS[level]
+    need = cfg["options"] - 1
+    lo, hi = cfg["band"]
+    key = lambda a: tuple(a[k] for k in AROMA_KEYS)  # noqa: E731
+    seen = {key(truth)}
+    scored = []
+    for p in pool:
+        if key(p["aromas"]) in seen:
+            continue
+        scored.append((similarity(truth, p["aromas"]), p))
+    picked = []
+    in_band = [x for x in scored if lo <= x[0] <= hi]
+    rng.shuffle(in_band)
+    for sim, p in in_band:
+        if len(picked) == need:
+            break
+        if key(p["aromas"]) not in seen:
+            seen.add(key(p["aromas"]))
+            picked.append({**p, "similarity": round(sim * 100)})
+    if len(picked) < need:
+        # Zu wenige passende echte Profile: nächstgelegene außerhalb des Bandes nehmen …
+        mid = (lo + hi) / 2
+        rest = sorted((x for x in scored if key(x[1]["aromas"]) not in seen), key=lambda x: abs(x[0] - mid))
+        for sim, p in rest:
+            if len(picked) == need or (level != "easy" and abs(sim - mid) > 0.15):
+                break
+            seen.add(key(p["aromas"]))
+            picked.append({**p, "similarity": round(sim * 100)})
+    tries = 0
+    while len(picked) < need and tries < 200:
+        # … und sonst künstliche Varianten der echten Zigarre (je schwerer, desto kleiner die Abweichung)
+        tries += 1
+        changes, step = {"easy": (8, 3), "medium": (6, 2), "hard": (4, 1)}[level]
+        v = _variant_of(truth, rng, changes, step)
+        if key(v) in seen:
+            continue
+        seen.add(key(v))
+        picked.append({"aromas": v, "name": "erfundene Variante", "similarity": round(similarity(truth, v) * 100)})
+    return picked
+
+
+def _new_choice_round(s: Session, truth: dict, level: str, meta: dict, exclude_cigar=None, exclude_variant=None):
+    if level not in LEVELS:
+        raise HTTPException(400, "Unbekannte Schwierigkeit")
+    rng = random.Random()
+    distractors = build_choices(truth, _distractor_pool(s, exclude_cigar, exclude_variant), level, rng)
+    options = [{"aromas": truth, "name": meta["name"], "correct": True, "similarity": 100}] + \
+        [{**d, "correct": False} for d in distractors]
+    rng.shuffle(options)
+    for o in options:
+        o["token"] = secrets.token_hex(4)
+    rid = secrets.token_hex(8)
+    _choice_rounds[rid] = {"level": level, "options": options, "truth": truth, **meta}
+    if len(_choice_rounds) > 200:  # alte Runden vergessen
+        for k in list(_choice_rounds)[:100]:
+            _choice_rounds.pop(k, None)
+    return {"round": rid, "level": level, "label": LEVELS[level]["label"],
+            "options": [{"token": o["token"], "aromas": o["aromas"]} for o in options]}
+
+
+@router.get("/game/{cigar_id}/choices")
+def game_choices(cigar_id: int, level: str = "medium", s: Session = SessionDep):
+    truth, _, _ = _profile(s, cigar_id)
+    if not truth:
+        raise HTTPException(404, "Für diese Zigarre gibt es kein Aromaprofil")
+    c = s.get(Cigar, cigar_id)
+    return _new_choice_round(s, truth, level, {"name": c.name, "cigar_id": c.id, "cw_variant_id": c.cw_variant_id},
+                             exclude_cigar=c.id, exclude_variant=c.cw_variant_id)
+
+
+@router.get("/game/remote/{variant_id}/choices")
+def game_remote_choices(variant_id: str, level: str = "medium", s: Session = SessionDep):
+    info = _remote_cache.get(variant_id)
+    if not info:
+        raise HTTPException(410, "Bitte die Zigarre neu laden (Server wurde neu gestartet)")
+    return _new_choice_round(s, info["aromas"], level, {"name": info["name"], "cigar_id": None,
+                             "cw_variant_id": variant_id}, exclude_variant=variant_id)
+
+
+class ChoiceIn(BaseModel):
+    token: str
+
+
+@router.post("/game/choice/{round_id}")
+def game_choice_answer(round_id: str, body: ChoiceIn, s: Session = SessionDep):
+    rnd = _choice_rounds.pop(round_id, None)
+    if not rnd:
+        raise HTTPException(410, "Diese Runde ist abgelaufen – bitte neu starten")
+    chosen = next((o for o in rnd["options"] if o["token"] == body.token), None)
+    if not chosen:
+        raise HTTPException(400, "Unbekannte Auswahl")
+    correct = chosen["correct"]
+    s.add(GameRound(cigar_id=rnd["cigar_id"], cw_variant_id=rnd["cw_variant_id"], name=rnd["name"],
+                    truth_json=json.dumps(rnd["truth"]), score=100 if correct else 0, mode=rnd["level"],
+                    **aroma_fields(chosen["aromas"])))
+    s.commit()
+    return {
+        "correct": correct,
+        "chosen": body.token,
+        "answer": next(o["token"] for o in rnd["options"] if o["correct"]),
+        "options": [{"token": o["token"], "name": o["name"], "correct": o["correct"],
+                     "similarity": o["similarity"]} for o in rnd["options"]],
+    }
+
+
+def _avg(vals):
+    vals = [v for v in vals if v is not None]
+    return round(sum(vals) / len(vals)) if vals else None
+
+
 @router.get("/game/stats")
 def game_stats(s: Session = SessionDep):
-    rounds = s.exec(select(GameRound).order_by(GameRound.played_at.desc(), GameRound.id.desc())).all()
+    every = s.exec(select(GameRound).order_by(GameRound.played_at.desc(), GameRound.id.desc())).all()
+    levels = {}
+    for lv, cfg in LEVELS.items():
+        rs = [r for r in every if r.mode == lv]
+        if rs:
+            levels[lv] = {"label": cfg["label"], "rounds": len(rs), "correct": sum(1 for r in rs if r.score == 100),
+                          "rate": round(100 * sum(1 for r in rs if r.score == 100) / len(rs))}
+    recent_all = [{"name": r.name, "score": r.score, "mode": r.mode or "draw", "remote": r.cigar_id is None,
+                   "cigar_id": r.cigar_id, "played_at": r.played_at} for r in every[:10]]
+    rounds = [r for r in every if r.mode in (None, "draw")]
     if not rounds:
-        return {"rounds": 0, "avg": None, "best": None, "recent": [], "per_aroma": {}}
+        return {"rounds": 0, "avg": None, "avg_abs": None, "avg_rel": None, "best": None,
+                "recent": recent_all, "per_aroma": {}, "levels": levels}
     names = {c.id: c.name for c in s.exec(select(Cigar)).all()}
 
     def truth_of(r):
@@ -179,10 +374,12 @@ def game_stats(s: Session = SessionDep):
     return {
         "rounds": len(rounds),
         "avg": round(sum(r.score for r in rounds) / len(rounds)),
+        "avg_abs": _avg([r.score_abs for r in rounds]),
+        "avg_rel": _avg([r.score_rel for r in rounds]),
         "best": max(r.score for r in rounds),
-        "recent": [{"cigar_id": r.cigar_id, "name": r.name or names.get(r.cigar_id), "score": r.score,
-                    "remote": r.cigar_id is None, "played_at": r.played_at} for r in rounds[:10]],
+        "recent": [{**x, "name": x["name"] or names.get(x["cigar_id"])} for x in recent_all],
         "per_aroma": per_aroma,
+        "levels": levels,
     }
 
 

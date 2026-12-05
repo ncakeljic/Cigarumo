@@ -1,13 +1,16 @@
 <script>
-  import { AROMAS } from './api.js';
+  import { untrack } from 'svelte';
+  import { AROMAS, SCALE_MIN } from './api.js';
   import { settings } from './settings.js';
 
   // session: bestehende Session zum Bearbeiten oder null; community: cigarworld-Aromen zum Vorbelegen
   let { session = null, community = null, stock = 0, onsave, oncancel } = $props();
-  let takeOne = $state(!session && stock > 0 && $settings.take_from_humidor);
+  // Das Formular startet mit den Werten beim Öffnen (bewusst keine Live-Bindung an die Props)
+  const init = untrack(() => ({ session, community, stock }));
+  let takeOne = $state(!init.session && init.stock > 0 && $settings.take_from_humidor);
 
   const today = new Date().toISOString().slice(0, 10);
-  let f = $state({
+  let f = $state(untrack(() => ({
     date: session ? (session.date ?? '') : '',
     duration_min: session?.duration_min ?? '',
     overall: session?.overall ?? 7,
@@ -17,9 +20,9 @@
     drink: session?.drink ?? '',
     occasion: session?.occasion ?? '',
     notes: session?.notes ?? ''
-  });
-  let ownAromas = $state(!!session?.aromas);
-  let aromas = $state({ ...(session?.aromas ?? community ?? Object.fromEntries(AROMAS.map((a) => [a.key, 4]))) });
+  })));
+  let ownAromas = $state(!!init.session?.aromas);
+  let aromas = $state({ ...(init.session?.aromas ?? init.community ?? Object.fromEntries(AROMAS.map((a) => [a.key, SCALE_MIN]))) });
   let saving = $state(false);
 
   const num = (v) => (v === '' || v == null ? null : Number(v));
@@ -58,9 +61,9 @@
     <label>Gesamtnote: <strong>{f.overall}/10</strong> <input type="range" min="1" max="10" bind:value={f.overall} /></label>
   </div>
   <div class="row">
-    <label>Stärke (0–8) <input type="number" min="0" max="8" bind:value={f.strength} style="width:80px" /></label>
-    <label>Abbrand (0–8) <input type="number" min="0" max="8" bind:value={f.burn} style="width:80px" /></label>
-    <label>Zug (0–8) <input type="number" min="0" max="8" bind:value={f.draw} style="width:80px" /></label>
+    <label>Stärke (1–8) <input type="number" min="1" max="8" bind:value={f.strength} style="width:80px" /></label>
+    <label>Abbrand (1–8) <input type="number" min="1" max="8" bind:value={f.burn} style="width:80px" /></label>
+    <label>Zug (1–8) <input type="number" min="1" max="8" bind:value={f.draw} style="width:80px" /></label>
   </div>
   <div class="row">
     <label class="grow">Getränk <input bind:value={f.drink} placeholder="z. B. Espresso, Rum" /></label>
@@ -77,7 +80,7 @@
       {#each AROMAS as a}
         <label class="slider">
           <span><i style="background:{a.color}"></i>{a.label} <strong>{aromas[a.key]}</strong></span>
-          <input type="range" min="0" max="8" bind:value={aromas[a.key]} />
+          <input type="range" min={SCALE_MIN} max="8" bind:value={aromas[a.key]} />
         </label>
       {/each}
     </div>

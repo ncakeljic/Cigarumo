@@ -7,6 +7,7 @@
   import PropBars from './PropBars.svelte';
   import SessionForm from './SessionForm.svelte';
   import PriceChart from './PriceChart.svelte';
+  import ShareDialog from './ShareDialog.svelte';
 
   let { id, onclose = null, onchange = () => {} } = $props();
 
@@ -20,6 +21,7 @@
   let showAllReviews = $state(false);
   let linkUrl = $state('');
   let similar = $state([]);
+  let sharing = $state(false);
   let others = $state([]);
 
   async function load() {
@@ -133,6 +135,7 @@
   </div>
 {/if}
 {#if error}<p class="error">{error}</p>{/if}
+{#if sharing && d}<ShareDialog {d} mine={myAromas} onclose={() => (sharing = false)} />{/if}
 
 {#if d}
   <section class="top">
@@ -152,6 +155,7 @@
           <a class="btn ghost" href={d.cigar.cw_url} target="_blank" rel="noreferrer">Bei cigarworld</a>
           <button class="ghost" disabled={busy} onclick={refresh}>{busy ? 'Aktualisiere …' : 'Daten aktualisieren'}</button>
         {/if}
+        <button class="ghost" onclick={() => (sharing = true)}>Teilen</button>
         <select class="cmp" onchange={(e) => { if (e.currentTarget.value) goto(`/compare?ids=${d.id},${e.currentTarget.value}`); }}
           onfocus={() => { if (!others.length) api.get('/cigars').then((x) => (others = x.filter((c) => c.id !== d.id))); }}>
           <option value="">Vergleichen mit …</option>
@@ -159,6 +163,9 @@
         </select>
         <button class="ghost" onclick={remove}>Löschen</button>
       </div>
+      {#if d.wish_only}
+        <p class="wishnote small">☆ Nur auf Deiner <a href="/wunschliste">Wunschliste</a> – noch nicht in der Sammlung. Sobald Du Stück in den Humidor legst oder eine Session einträgst, gehört sie dazu.</p>
+      {/if}
       {#if !d.linked}
         <div class="row link">
           <input bind:value={linkUrl} placeholder="cigarworld-Link einfügen, um Daten zu holen" />
@@ -229,7 +236,7 @@
       {#if !showForm}<button onclick={() => { editing = null; showForm = true; }}>+ Geraucht</button>{/if}
     </div>
     {#if showForm}
-      <SessionForm session={editing} community={d.snapshot?.aromas} stock={hum.quantity} onsave={saveSession} oncancel={() => { showForm = false; editing = null; }} />
+      {#key editing?.id}<SessionForm session={editing} community={d.snapshot?.aromas} stock={hum.quantity} onsave={saveSession} oncancel={() => { showForm = false; editing = null; }} />{/key}
     {/if}
     {#each d.smoke_sessions as s (s.id)}
       <div class="session">
@@ -281,6 +288,7 @@
   .sim { display: grid; justify-items: center; text-align: center; gap: 4px; text-decoration: none; color: var(--ink); padding: 8px; border-radius: 10px; }
   .sim:hover { background: var(--bg); }
   .simname { font-weight: 600; font-size: 0.9rem; }
+  .wishnote { background: var(--note-bg); border: 1px solid var(--note-line); border-radius: 8px; padding: 6px 10px; }
   .closebar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
   .close { font-size: 1.3rem; line-height: 1; padding: 4px 12px; }
   .top { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; margin-bottom: 16px; }

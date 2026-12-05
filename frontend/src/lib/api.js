@@ -41,6 +41,10 @@ export const api = {
 // Abrufe, die cigarworld kontaktieren (zeigen den Ladebalken)
 export const CW = (label) => ({ slow: true, label });
 
+// cigarworld vergibt Werte von 1 bis 8 (eine 0 kommt nicht vor) – Regler und Standardwerte starten bei 1
+export const SCALE_MIN = 1;
+export const SCALE_MAX = 8;
+
 export const AROMAS = [
   { key: 'holz', label: 'Holz', color: '#9c6b3c' },
   { key: 'pfeffer', label: 'Pfeffer', color: '#c2412d' },

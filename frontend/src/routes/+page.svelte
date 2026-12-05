@@ -10,6 +10,7 @@
   const WIDE = '(min-width: 1100px)';
 
   let cigars = $state([]);
+  let wishCount = $state(0);
   let loading = $state(true);
   let error = $state('');
   let q = $state('');
@@ -41,7 +42,9 @@
 
   async function load() {
     try {
-      cigars = await api.get('/cigars');
+      const all = await api.get('/cigars');
+      wishCount = all.filter((c) => c.wish).length;
+      cigars = all.filter((c) => !c.wish_only); // nur gemerkte Zigarren gehören nicht zur Sammlung
     } catch (e) {
       error = e.message;
     } finally {
@@ -160,6 +163,7 @@
     <div class="row head">
       <h1>Sammlung <span class="muted small">{cigars.length} Zigarren</span></h1>
       <div class="row">
+        {#if wishCount}<a class="btn ghost" href="/wunschliste">☆ Wunschliste ({wishCount})</a>{/if}
         <a class="btn ghost" href="/add?sampler=1">+ Sampler</a>
         <a class="btn" href="/add">+ Zigarre</a>
       </div>

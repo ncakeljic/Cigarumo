@@ -70,6 +70,19 @@
     }
   }
 
+  let wished = $state('');
+  async function wish(url) {
+    busy = true;
+    error = '';
+    try {
+      const r = await api.post('/wishlist', { url }, CW('Merke Zigarre und lade Daten von cigarworld …'));
+      wished = r.name;
+    } catch (e) {
+      error = e.message;
+    }
+    busy = false;
+  }
+
   async function refreshCatalog() {
     busy = true;
     try {
@@ -107,6 +120,7 @@
 
   {#if busy && !isUrl}<p class="muted">Lade von cigarworld … (das dauert ein paar Sekunden)</p>{/if}
   {#if error}<p class="error">{error}</p>{/if}
+  {#if wished}<p class="small">☆ „{wished}“ ist auf der <a href="/wunschliste">Wunschliste</a>.</p>{/if}
 
   {#if variants}
     <div>
@@ -120,10 +134,15 @@
   {:else if results.length}
     <div class="results">
       {#each results as r (r.variant_id)}
-        <button class="ghost result" disabled={busy} onclick={() => add(r.url)}>
-          <span>{r.name}</span>
-          <span class="muted small">{r.country === 'Sampler' ? 'Sampler' : r.country}{r.known ? ' · schon in der Sammlung' : ''}</span>
-        </button>
+        <div class="resrow">
+          <button class="ghost result" disabled={busy} onclick={() => add(r.url)}>
+            <span>{r.name}</span>
+            <span class="muted small">{r.country === 'Sampler' ? 'Sampler' : r.country}{r.known ? ' · schon in der Sammlung' : ''}</span>
+          </button>
+          {#if !samplerMode && r.country !== 'Sampler'}
+            <button class="ghost star" disabled={busy} title="Nur merken (Wunschliste)" onclick={() => wish(r.url)}>☆</button>
+          {/if}
+        </div>
       {/each}
     </div>
   {:else if q.length >= 2 && !isUrl}
@@ -170,6 +189,8 @@
 
 <style>
   .results { display: grid; gap: 6px; }
+  .resrow { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  .star { font-size: 1.1rem; padding: 4px 12px; }
   .result { display: flex; justify-content: space-between; gap: 12px; text-align: left; color: var(--ink); border-color: var(--line); }
   .recent { margin-top: 16px; }
   .recent ul { list-style: none; margin: 0; padding: 0; display: grid; }
