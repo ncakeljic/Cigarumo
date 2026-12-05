@@ -80,7 +80,7 @@ def _cigar_summary(s: Session, c: Cigar) -> dict:
     ).first()
     return {
         "id": c.id, "name": c.name, "price_first": first, "brand": brand.name if brand else None,
-        "series": series.name if series else None, "format": c.format_name,
+        "series": series.name if series else None, "series_id": c.series_id, "format": c.format_name,
         "country": c.country, "ring_gauge": c.ring_gauge, "length_cm": c.length_cm,
         "image": f"/images/{c.image_file}" if c.image_file else None,
         "price": snap.price_single if snap else None,

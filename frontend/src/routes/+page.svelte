@@ -5,6 +5,7 @@
   import { api, euro } from '$lib/api.js';
   import { settings, saveSettings } from '$lib/settings.js';
   import CigarCard from '$lib/CigarCard.svelte';
+  import SeriesCard from '$lib/SeriesCard.svelte';
   import CigarDetail from '$lib/CigarDetail.svelte';
 
   const WIDE = '(min-width: 1100px)';
@@ -119,15 +120,49 @@
       .sort(compare)
   );
 
+  // ---------------------------------------------------------------- Formate einer Serie zusammenfassen
+  // Nur in der normalen Ansicht – bei einer Suche oder „nach Format“ bleiben die Formate einzeln.
+  const mergeSeries = $derived(!q.trim() && groupBy !== 'format');
+  const entries = $derived.by(() => {
+    if (!mergeSeries) return shown.map((c) => ({ kind: 'single', key: `c${c.id}`, c, rep: c }));
+    const bySeries = new Map();
+    for (const c of shown) {
+      const k = c.series_id != null ? `s${c.series_id}` : `c${c.id}`;
+      if (!bySeries.has(k)) bySeries.set(k, []);
+      bySeries.get(k).push(c);
+    }
+    const out = [];
+    for (const [key, members] of bySeries) {
+      if (members.length === 1) {
+        out.push({ kind: 'single', key: `c${members[0].id}`, c: members[0], rep: members[0] });
+        continue;
+      }
+      const vals = (f) => members.map(f).filter((v) => v != null);
+      const strengths = vals((m) => m.strength);
+      const rep = {
+        ...members[0],
+        name: `${members[0].brand ?? ''} ${members[0].series ?? ''}`.trim(),
+        price: vals((m) => m.price).length ? Math.min(...vals((m) => m.price)) : null,
+        my_rating: vals((m) => m.my_rating).length ? Math.max(...vals((m) => m.my_rating)) : null,
+        strength: strengths.length ? Math.round(strengths.reduce((a, b) => a + b, 0) / strengths.length) : null,
+        last_smoked: vals((m) => m.last_smoked).sort().at(-1) ?? null,
+        stock: members.reduce((n, m) => n + (m.stock || 0), 0)
+      };
+      out.push({ kind: 'series', key, members, rep });
+    }
+    return out.sort((a, b) => compare(a.rep, b.rep));
+  });
+
   // ---------------------------------------------------------------- Gruppen
   const GROUPS = { brand: 'Marke', country: 'Land', wrapper: 'Deckblatt', format: 'Format' };
   const groups = $derived.by(() => {
-    if (!groupBy) return [{ name: null, items: shown }];
+    if (!groupBy) return [{ name: null, items: entries }];
     const map = new Map();
-    for (const c of shown) {
+    for (const e of entries) {
+      const c = e.rep;
       const k = c[groupBy] || 'ohne Angabe';
       if (!map.has(k)) map.set(k, []);
-      map.get(k).push(c);
+      map.get(k).push(e);
     }
     return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, items]) => ({ name, items }));
   });
@@ -158,10 +193,19 @@
   }
 </script>
 
+{#snippet entry(e)}
+  {#if e.kind === 'series'}
+    <SeriesCard g={e} preview={$settings.preview} {openId} {selected} onopen={openCigar} onselect={toggleSelect} />
+  {:else}
+    <CigarCard c={e.c} preview={$settings.preview} open={String(e.c.id) === openId}
+      selected={selected.includes(e.c.id)} onopen={openCigar} onselect={toggleSelect} />
+  {/if}
+{/snippet}
+
 <div class="layout" class:split={openId}>
   <div class="library">
     <div class="row head">
-      <h1>Sammlung <span class="muted small">{cigars.length} Zigarren</span></h1>
+      <h1>Sammlung <span class="muted small">{cigars.length} Zigarren{mergeSeries && entries.length < shown.length ? ` · ${entries.length} Einträge` : ''}</span></h1>
       <div class="row">
         {#if wishCount}<a class="btn ghost" href="/wunschliste">☆ Wunschliste ({wishCount})</a>{/if}
         <a class="btn ghost" href="/add?sampler=1">+ Sampler</a>
@@ -264,18 +308,12 @@
           <details open class="group">
             <summary><h2>{g.name} <span class="muted small">{g.items.length}</span></h2></summary>
             <div class="list">
-              {#each g.items as c (c.id)}
-                <CigarCard {c} preview={$settings.preview} open={String(c.id) === openId}
-                  selected={selected.includes(c.id)} onopen={openCigar} onselect={toggleSelect} />
-              {/each}
+              {#each g.items as e (e.key)}{@render entry(e)}{/each}
             </div>
           </details>
         {:else}
           <div class="list">
-            {#each g.items as c (c.id)}
-              <CigarCard {c} preview={$settings.preview} open={String(c.id) === openId}
-                selected={selected.includes(c.id)} onopen={openCigar} onselect={toggleSelect} />
-            {/each}
+            {#each g.items as e (e.key)}{@render entry(e)}{/each}
           </div>
         {/if}
       {/each}
@@ -321,7 +359,7 @@
   .fchip.more { border-style: dashed; color: var(--ink-soft); }
   .active-chips { margin-bottom: 12px; }
   .small { padding: 4px 8px; }
-  .list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+  .list { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); align-items: start; }
   .group { margin-bottom: 16px; }
   .group summary { cursor: pointer; list-style: none; padding: 6px 0; }
   .group summary::-webkit-details-marker { display: none; }

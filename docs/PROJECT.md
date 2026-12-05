@@ -31,7 +31,7 @@ Sprache der Oberfläche und der Kommentare im Code: **Deutsch**. Anrede in der U
 
 | Bereich | Funktion |
 | --- | --- |
-| Sammlung (`/`) | Karten mit Vorschau (Dynamisch = Bild, beim Drüberfahren Aromarose / nur Aroma / nur Bild), Suche, Sortierung (Name, Preis, Note, Stärke, zuletzt geraucht, Bestand) mit umkehrbarer Richtung, Filter-Chips (Status, Stärke, Land, Deckblatt, Format), Gruppierung (Marke, Land, Deckblatt, Format), Humidor-Wert, Auswahl für Vergleich |
+| Sammlung (`/`) | Formate derselben Serie (gleiche `series_id`) werden zu einer Karte zusammengefasst (Durchschnitts-Aromarose, Preisspanne, Summe Bestand); ein Klick klappt die Formate auf, ein Format öffnet den Steckbrief. Bei aktiver Suche oder „Gruppieren nach Format“ erscheinen die Formate einzeln. Karten mit Vorschau (Dynamisch = Bild, beim Drüberfahren Aromarose / nur Aroma / nur Bild), Suche, Sortierung (Name, Preis, Note, Stärke, zuletzt geraucht, Bestand) mit umkehrbarer Richtung, Filter-Chips (Status, Stärke, Land, Deckblatt, Format), Gruppierung (Marke, Land, Deckblatt, Format), Humidor-Wert, Auswahl für Vergleich |
 | Seitenleiste | Ab 1100 px Breite öffnet ein Klick den Steckbrief rechts (`/?c=<id>`), schließbar; auf kleinen Bildschirmen eigene Seite `/cigar/<id>` |
 | Steckbrief | Bild, Preise, Aromarose (Community + eigene Wahrnehmung als Linie), 8 Eigenschaftsbalken, Humidor (Stück, Kaufpreis, Wunschliste, Notiz), Preisverlauf (Stufenlinie ab 01.01.2024), ähnliche Zigarren, „Vergleichen mit …“, Sessions, Fakten, Rezensionen, nachträgliches Verknüpfen mit cigarworld |
 | Sessions | Datum optional, Rauchdauer, Note 1–10, Stärke/Abbrand/Zug 0–8, Getränk, Anlass, Notizen, eigenes Aromaprofil; beim Anlegen optional 1 Stück aus dem Humidor abziehen |
@@ -103,6 +103,7 @@ frontend/
       PropBars.svelte       Eigenschaftsbalken (mehrere Reihen für Vergleich)
       PriceChart.svelte     Preisverlauf als Stufenlinie
       CigarCard.svelte      Karte in der Sammlung (Vorschau-Modi)
+      SeriesCard.svelte     zusammengefasste Karte für mehrere Formate einer Serie (aufklappbar)
       CigarDetail.svelte    Steckbrief (Seite und Seitenleiste)
       SessionForm.svelte    Session anlegen/bearbeiten
       SamplerImport.svelte  Sampler-Vorschau und Übernahme
@@ -216,7 +217,7 @@ Seite speichern, Fixture erneuern, Parser anpassen, Tests laufen lassen.
 
 | Methode + Pfad | Zweck |
 | --- | --- |
-| `GET /cigars` | Liste (Zusammenfassung inkl. Aromen, Preis, Stärke, Note, Bestand, Kaufpreis, Deckblatt, created_at, pending) |
+| `GET /cigars` | Liste (Zusammenfassung inkl. series_id, Aromen, Preis, Stärke, Note, Bestand, Kaufpreis, Deckblatt, created_at, pending) |
 | `POST /cigars {url}` | Format anlegen/aktualisieren (Sampler-URLs abgelehnt) |
 | `GET /cigars/{id}` | Steckbrief inkl. snapshot, price_history, reviews, smoke_sessions, humidor |
 | `POST /cigars/{id}/refresh` · `/link {url}` · `DELETE /cigars/{id}` | Aktualisieren · nachträglich verknüpfen · löschen |
@@ -325,6 +326,7 @@ Preisalarm (z. B. ntfy) · Kisten-Rechner · Ausgaben-Statistik · Excel-Export 
 | 0.1 | Grundgerüst: FastAPI + SQLite + Scraper, SvelteKit-Oberfläche (Sammlung, Hinzufügen, Steckbrief, Vergleich), Docker, Deploy-Skripte |
 | 0.2 | Excel-Import (47 Zigarren, Preise 01.01.2024), Session-Datum optional (+ Migration), Vorschau-Umschalter, Preisverlauf, wöchentlicher Abruf aller Zigarren |
 | 0.3 | Vorschau-Dropdown inkl. Dynamisch-Modus, Sortierrichtung, Steckbrief als Seitenleiste, Sampler-Import mit Ersatz-Erkennung |
+| 0.8 | Sammlung: Formate einer Serie zu einer aufklappbaren Karte zusammengefasst (nicht bei Suche) |
 | 0.7 | Aroma-Spiel mit Schwierigkeitsstufen (aus 3/4/6 Diagrammen wählen) neben dem Profi-Modus; Statistik je Stufe; Formular-Initialwerte per `untrack` (keine Compiler-Warnungen) |
 | 0.6 | Wunschliste (auch ohne Sammlung), Teilen-Bild, Spiel mit Absolut- und Profil-Wertung, Aromaskala 1–8 (Regler/Standard ab 1), Umgang mit cigarworld-Sperre (HTTP 429), Humidor-Änderungen nur für mitgeschickte Felder; Navigation: Wunschliste statt Vergleich in der Handy-Leiste |
 | 0.5 | Aroma-Spiel mit beliebigen cigarworld-Zigarren (ohne Sammlung), „Zuletzt hinzugefügt“, Humidor-Statistik (Knopf unten links) mit Behandlung fehlender Preise/Daten; Spielrunden bleiben beim Löschen einer Zigarre erhalten |
