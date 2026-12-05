@@ -168,8 +168,15 @@ class SamplerImport(SQLModel, table=True):
 
 
 class GameRound(AromaMixin, table=True):
-    """Eine Runde im Aroma-Spiel: Deine geschätzten Aromen gegen die cigarworld-Werte."""
+    """Eine Runde im Aroma-Spiel: Deine geschätzten Aromen (aroma_*) gegen die Vergleichswerte.
+
+    Gespielt werden kann eine Zigarre der Sammlung (cigar_id) oder eine beliebige von cigarworld,
+    die nicht in der Sammlung ist (cigar_id leer, cw_variant_id + name gesetzt).
+    """
     id: Optional[int] = Field(default=None, primary_key=True)
-    cigar_id: int = Field(foreign_key="cigar.id", index=True)
+    cigar_id: Optional[int] = Field(default=None, foreign_key="cigar.id", index=True)
+    cw_variant_id: Optional[str] = Field(default=None, index=True)
+    name: Optional[str] = None
+    truth_json: Optional[str] = None  # Vergleichswerte zum Zeitpunkt der Runde
     played_at: dt.datetime = Field(default_factory=now)
     score: int = 0  # 0-100

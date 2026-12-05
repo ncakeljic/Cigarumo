@@ -35,10 +35,11 @@ Sprache der Oberfläche und der Kommentare im Code: **Deutsch**. Anrede in der U
 | Seitenleiste | Ab 1100 px Breite öffnet ein Klick den Steckbrief rechts (`/?c=<id>`), schließbar; auf kleinen Bildschirmen eigene Seite `/cigar/<id>` |
 | Steckbrief | Bild, Preise, Aromarose (Community + eigene Wahrnehmung als Linie), 8 Eigenschaftsbalken, Humidor (Stück, Kaufpreis, Wunschliste, Notiz), Preisverlauf (Stufenlinie ab 01.01.2024), ähnliche Zigarren, „Vergleichen mit …“, Sessions, Fakten, Rezensionen, nachträgliches Verknüpfen mit cigarworld |
 | Sessions | Datum optional, Rauchdauer, Note 1–10, Stärke/Abbrand/Zug 0–8, Getränk, Anlass, Notizen, eigenes Aromaprofil; beim Anlegen optional 1 Stück aus dem Humidor abziehen |
-| Hinzufügen (`/add`) | Suche im lokalen Katalog (aus der cigarworld-Sitemap) oder Link einfügen; Serien-Link → Formatauswahl; Sampler-Link → Sampler-Import |
+| Hinzufügen (`/add`) | Suche im lokalen Katalog (aus der cigarworld-Sitemap) oder Link einfügen; Serien-Link → Formatauswahl; Sampler-Link → Sampler-Import; Liste „Zuletzt hinzugefügt“ (10 neueste) |
+| Humidor-Statistik | Runder Knopf unten links (überall): Stück, Sorten, Wert heute, Ø Preis, bezahlt, Wunschliste, wertvollste Bestände, Anteile nach Herkunftsland, Deckblatt-Art/-Sorte/-Land, Umblatt-Land, Einlage-Länder, Stärke, Format, Herstellungsart, Preisklasse, Marke. Fehlende Daten werden ausgewiesen: Stück ohne Preis (nicht im Wert), Preise nur aus der Excel, nicht verknüpfte Zigarren (Angaben „unbekannt“) |
 | Sampler-Import | Liest die Zigarrenliste aus der Sampler-Beschreibung, erkennt Ersatz-Zigarren („(Aktuelle … 6,70 €)“), Katalog-Matching für Einträge ohne Link, Übernahme in Sammlung + Humidor |
 | Vergleich (`/compare?ids=1,2`) | Bis zu 4 Zigarren, überlagerte Aromarosen, Eigenschaften, Tabelle |
-| Aroma-Spiel (`/spiel`) | Aromen selbst schätzen (12 Schieber, Live-Rose), Auflösen gegen cigarworld, Punkte 0–100, Statistik und „Deine Tendenz“ (über-/unterschätzte Aromen) |
+| Aroma-Spiel (`/spiel`) | Zigarre aus der Sammlung (zufällig/Liste) **oder beliebige Zigarre von cigarworld** über die Katalogsuche (z. B. bei Freunden geraucht – landet nicht in Sammlung/Humidor, kann nach der Runde optional aufgenommen werden). Aromen selbst schätzen (12 Schieber, Live-Rose), Auflösen, Punkte 0–100, Statistik und „Deine Tendenz“ (über-/unterschätzte Aromen) |
 | Einstellungen (`/einstellungen`) | Design (System/Hell/Dunkel), Standard-Vorschau, Humidor-Abzug vorauswählen, Komplett-Backup (ZIP), DB-Backup, Jobs manuell starten, Status, Projektbeschreibung anzeigen |
 | Hintergrund | Ladebalken bei allen cigarworld-Abrufen; nächtliches DB-Backup; wöchentlicher Preis- und Katalogabgleich |
 | Mobil | Navigation unten, iPhone „Zum Home-Bildschirm“ (PWA-Manifest) |
@@ -103,6 +104,7 @@ frontend/
       CigarDetail.svelte    Steckbrief (Seite und Seitenleiste)
       SessionForm.svelte    Session anlegen/bearbeiten
       SamplerImport.svelte  Sampler-Vorschau und Übernahme
+      HumidorStats.svelte   Statistik-Schublade (Knopf unten links im Layout)
     routes/
       +layout.svelte        Kopf, Ladebalken, Navigation (oben / unten auf dem Handy)
       +page.svelte          Sammlung
@@ -138,7 +140,7 @@ der Nutzer sagt** (SmokeSession, HumidorItem, GameRound) vermischt.
 | `humidoritem` | Bestand (1 pro Zigarre) | cigar_id (eindeutig), quantity, wish, purchase_price, purchase_date, shop, note |
 | `catalogentry` | Suchindex aus Sitemap | variant_id, url, name (aus Slug), country, lastmod |
 | `samplerimport` | Protokoll | name, url, price, imported_at, items_json |
-| `gameround` | Aroma-Spiel | cigar_id, played_at, score (0–100), 12× `aroma_*` (Schätzung) |
+| `gameround` | Aroma-Spiel | cigar_id (leer bei Zigarren außerhalb der Sammlung oder wenn gelöscht), cw_variant_id, name, truth_json (Vergleichswerte der Runde), played_at, score (0–100), 12× `aroma_*` (Schätzung) |
 | `meta` | Schlüssel/Wert | `catalog_updated`, `excel_import_v1`, `prices_last_run`, `prices_last_result`, `last_error`, `setting.<name>` (JSON) |
 
 Aromen werden als einzelne Spalten gespeichert (`aroma_holz` … `aroma_erde`), Skala **0–8**.
@@ -210,7 +212,7 @@ Seite speichern, Fixture erneuern, Parser anpassen, Tests laufen lassen.
 
 | Methode + Pfad | Zweck |
 | --- | --- |
-| `GET /cigars` | Liste (Zusammenfassung inkl. Aromen, Preis, Stärke, Note, Bestand, Kaufpreis, Deckblatt, pending) |
+| `GET /cigars` | Liste (Zusammenfassung inkl. Aromen, Preis, Stärke, Note, Bestand, Kaufpreis, Deckblatt, created_at, pending) |
 | `POST /cigars {url}` | Format anlegen/aktualisieren (Sampler-URLs abgelehnt) |
 | `GET /cigars/{id}` | Steckbrief inkl. snapshot, price_history, reviews, smoke_sessions, humidor |
 | `POST /cigars/{id}/refresh` · `/link {url}` · `DELETE /cigars/{id}` | Aktualisieren · nachträglich verknüpfen · löschen |
@@ -221,6 +223,8 @@ Seite speichern, Fixture erneuern, Parser anpassen, Tests laufen lassen.
 | `POST /sampler/import` | Sampler-Positionen übernehmen |
 | `GET /catalog/search?q=&kind=sampler`, `GET /catalog/status`, `POST /catalog/refresh` | Suchindex |
 | `GET /game/candidates`, `POST /game/{id}/guess`, `GET /game/stats` | Aroma-Spiel (Score = 100 × (1 − mittlere Abweichung / 4)) |
+| `POST /game/remote {url}`, `POST /game/remote/{variant_id}/guess` | Spiel mit beliebiger cigarworld-Zigarre ohne Speichern in der Sammlung (Vergleichswerte im Arbeitsspeicher; nach Neustart neu laden → 410) |
+| `GET /stats/humidor` | Humidor-Statistik inkl. `issues` (no_price, old_price, not_linked) und `distributions` (Anteile nach Stück, „unbekannt“ separat, Ländermischungen gleichmäßig aufgeteilt) |
 | `GET/PUT /settings` | theme, preview, take_from_humidor |
 | `GET /status`, `GET /jobs`, `POST /jobs/{prices,catalog,enrich,backup}` | Status und manuelle Jobs |
 | `POST /backup`, `GET /backup/latest`, `GET /backup/full` | DB-Backup anlegen/laden, Komplett-ZIP |
@@ -315,4 +319,5 @@ Preisalarm (z. B. ntfy) · Kisten-Rechner · Ausgaben-Statistik · Excel-Export 
 | 0.1 | Grundgerüst: FastAPI + SQLite + Scraper, SvelteKit-Oberfläche (Sammlung, Hinzufügen, Steckbrief, Vergleich), Docker, Deploy-Skripte |
 | 0.2 | Excel-Import (47 Zigarren, Preise 01.01.2024), Session-Datum optional (+ Migration), Vorschau-Umschalter, Preisverlauf, wöchentlicher Abruf aller Zigarren |
 | 0.3 | Vorschau-Dropdown inkl. Dynamisch-Modus, Sortierrichtung, Steckbrief als Seitenleiste, Sampler-Import mit Ersatz-Erkennung |
+| 0.5 | Aroma-Spiel mit beliebigen cigarworld-Zigarren (ohne Sammlung), „Zuletzt hinzugefügt“, Humidor-Statistik (Knopf unten links) mit Behandlung fehlender Preise/Daten; Spielrunden bleiben beim Löschen einer Zigarre erhalten |
 | 0.4 | Ladebalken, ähnliche Zigarren, Humidor-Abzug beim Eintragen, Humidorwert, Dunkles Design, Filter-Chips, Gruppierung, Handy-Navigation, Vergleich aus dem Steckbrief, Aroma-Spiel, Einstellungsseite mit Status/Jobs, Komplett-Backup mit Quellcode und dieser Beschreibung |

@@ -4,6 +4,9 @@
   import { page } from '$app/state';
   import { loading } from '$lib/api.js';
   import { loadSettings } from '$lib/settings.js';
+  import HumidorStats from '$lib/HumidorStats.svelte';
+
+  let statsOpen = $state(false);
 
   let { children } = $props();
 
@@ -37,6 +40,11 @@
 
 <main>{@render children()}</main>
 
+<button class="stats-fab" onclick={() => (statsOpen = true)} title="Humidor-Statistik" aria-label="Humidor-Statistik">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
+</button>
+{#if statsOpen}<HumidorStats onclose={() => (statsOpen = false)} />{/if}
+
 <nav class="bottom" aria-label="Hauptnavigation">
   {#each links as l}
     <a href={l.href} class:active={active(l.href)}>
@@ -67,6 +75,13 @@
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
   }
 
+  .stats-fab {
+    position: fixed; z-index: 25; left: 18px; bottom: calc(env(safe-area-inset-bottom) + 18px);
+    width: 52px; height: 52px; border-radius: 50%; padding: 0; display: grid; place-items: center;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  }
+  .stats-fab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+
   nav.bottom { display: none; }
   @media (max-width: 700px) {
     nav.top { display: none; }
@@ -76,6 +91,7 @@
     }
     nav.bottom a { display: grid; justify-items: center; gap: 2px; color: var(--head-ink); opacity: 0.7; text-decoration: none; font-size: 0.72rem; padding: 4px 0; }
     nav.bottom a.active { opacity: 1; color: var(--accent); }
+    .stats-fab { bottom: calc(env(safe-area-inset-bottom) + 78px); left: 12px; width: 46px; height: 46px; }
     nav.bottom svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
   }
 </style>

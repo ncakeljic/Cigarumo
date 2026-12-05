@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { api, CW } from '$lib/api.js';
   import SamplerImport from '$lib/SamplerImport.svelte';
+  import AromaRose from '$lib/AromaRose.svelte';
 
   let q = $state('');
   let results = $state([]);
@@ -15,9 +16,18 @@
   const samplerMode = $derived(page.url.searchParams.has('sampler'));
   let timer;
 
+  let recent = $state([]);
+
   onMount(async () => {
     status = await api.get('/catalog/status').catch(() => null);
+    const all = await api.get('/cigars').catch(() => []);
+    recent = all
+      .filter((c) => c.created_at)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id)
+      .slice(0, 10);
   });
+
+  const fmtDate = (x) => new Date(x).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
   const isUrl = $derived(/cigarworld\.de\//i.test(q));
 
@@ -123,6 +133,31 @@
 
 {/if}
 
+{#if recent.length && !sampler}
+  <section class="card recent">
+    <h2>Zuletzt hinzugefügt</h2>
+    <ul>
+      {#each recent as c (c.id)}
+        <li>
+          <a href="/cigar/{c.id}">
+            {#if c.image}
+              <img class="product" src={c.image} alt="" loading="lazy" />
+            {:else if c.aromas}
+              <AromaRose profiles={[{ values: c.aromas }]} size={44} labels={false} />
+            {:else}
+              <span class="ph"></span>
+            {/if}
+            <span class="nm">{c.name}</span>
+          </a>
+          <span class="muted small">
+            {fmtDate(c.created_at)}{c.stock ? ` · ${c.stock} im Humidor` : ''}{c.pending ? ' · Daten werden geladen' : ''}
+          </span>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
 <p class="muted small catalog">
   {#if status?.entries}
     Suchindex: {status.entries.toLocaleString('de-DE')} Formate, Stand {status.updated?.slice(0, 10)}.
@@ -136,5 +171,12 @@
 <style>
   .results { display: grid; gap: 6px; }
   .result { display: flex; justify-content: space-between; gap: 12px; text-align: left; color: var(--ink); border-color: var(--line); }
+  .recent { margin-top: 16px; }
+  .recent ul { list-style: none; margin: 0; padding: 0; display: grid; }
+  .recent li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .recent a { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; min-width: 0; }
+  .recent img, .ph { width: 44px; height: 44px; object-fit: contain; border-radius: 8px; flex: none; }
+  .ph { background: var(--line); }
+  .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .catalog { margin-top: 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 </style>

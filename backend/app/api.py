@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy import update as sa_update
 from sqlmodel import Session, delete as sa_delete, func, select
 
 from . import db, services
@@ -77,7 +78,7 @@ def _cigar_summary(s: Session, c: Cigar) -> dict:
         "sessions": stats[0], "my_rating": round(stats[1], 1) if stats[1] else None,
         "last_smoked": stats[2], "stock": hum.quantity if hum else 0,
         "wish": hum.wish if hum else False, "delisted": c.delisted,
-        "linked": bool(c.cw_url),
+        "linked": bool(c.cw_url), "created_at": c.created_at,
         "wrapper": c.wrapper_property, "wrapper_country": c.wrapper_country,
         "purchase_price": hum.purchase_price if hum else None,
         "aroma_source": snap.source if snap else None,
@@ -238,8 +239,10 @@ def delete_cigar(cigar_id: int, s: Session = SessionDep):
     c = s.get(Cigar, cigar_id)
     if not c:
         raise HTTPException(404, "Zigarre nicht gefunden")
-    for model in (Snapshot, Review, SmokeSession, HumidorItem, GameRound):
+    for model in (Snapshot, Review, SmokeSession, HumidorItem):
         s.exec(sa_delete(model).where(model.cigar_id == cigar_id))
+    # Spielrunden bleiben erhalten (mit Name), nur die Verknüpfung entfällt
+    s.exec(sa_update(GameRound).where(GameRound.cigar_id == cigar_id).values(cigar_id=None))
     s.exec(sa_delete(Cigar).where(Cigar.id == cigar_id))
     s.commit()
     return {"ok": True}

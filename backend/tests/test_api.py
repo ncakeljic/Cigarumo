@@ -165,3 +165,41 @@ def test_similar_game_settings_status_backup(client):
     assert "data/cigarumo.db" in names and "STAND.md" in names
     assert any(n.startswith("source/backend/app/") for n in names)
     assert not any("node_modules" in n or n.startswith("source/.git/") for n in names)
+
+
+def test_remote_game_and_humidor_stats(client, monkeypatch):
+    # Zigarre von cigarworld spielen, ohne sie anzulegen
+    other = "https://www.cigarworld.de/zigarren/nicaragua/freund-zigarre-toro-91111111_22222"
+    before = len(client.get("/api/cigars").json())
+    r = client.post("/api/game/remote", json={"url": other}).json()
+    assert r["kind"] == "remote" and r["key"] == "91111111_22222"
+    assert len(client.get("/api/cigars").json()) == before  # nicht in der Sammlung
+    g = client.post("/api/game/remote/91111111_22222/guess", json={"aromas": {"schoko": 6}}).json()
+    assert 0 <= g["score"] < 100 and g["truth"]["schoko"] == 6
+    st = client.get("/api/game/stats").json()
+    assert st["recent"][0]["remote"] is True and st["recent"][0]["name"] == "Rocky Patel The Edge Maduro Toro"
+    assert client.post("/api/game/remote", json={"url": other.replace("_22222", "")}).status_code == 400
+    assert client.post("/api/game/remote/999_1/guess", json={"aromas": {}}).status_code == 410
+
+    # Humidor-Statistik mit fehlenden Daten: eine verknüpfte Zigarre, eine ohne Preis/Daten
+    a = client.post("/api/cigars", json={"url": URL}).json()["id"]
+    client.put(f"/api/cigars/{a}/humidor", json={"quantity": 3, "purchase_price": 8.0})
+    from sqlmodel import Session
+    from app.db import engine
+    from app.models import Brand, Cigar, HumidorItem, Series
+    with Session(engine) as s:
+        b = Brand(name="Unbekannte Marke"); s.add(b); s.flush()
+        se = Series(brand_id=b.id, name="X"); s.add(se); s.flush()
+        cg = Cigar(series_id=se.id, name="Ohne Alles"); s.add(cg); s.flush()
+        s.add(HumidorItem(cigar_id=cg.id, quantity=2)); s.commit()
+        lonely = cg.id
+    st = client.get("/api/stats/humidor").json()
+    assert st["pieces"] >= 5
+    assert any(x["id"] == lonely for x in st["issues"]["no_price"])
+    assert any(x["id"] == lonely for x in st["issues"]["not_linked"])
+    dists = {d["key"]: d["items"] for d in st["distributions"]}
+    assert dists["country"][-1]["label"] == "unbekannt"
+    filler = {x["label"]: x["pieces"] for x in dists["filler_country"]}
+    assert filler["Honduras"] >= 1.5 and filler["Nicaragua"] >= 1.5  # gleichmäßig aufgeteilt
+    assert round(sum(x["share"] for x in dists["country"])) == 100
+    assert st["value_pieces"] < st["pieces"]

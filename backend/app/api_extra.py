@@ -68,9 +68,13 @@ def similar(cigar_id: int, limit: int = 6, s: Session = SessionDep):
 
 # ---------------------------------------------------------------- Aroma-Spiel
 
+# Zigarren von cigarworld, die nicht in der Sammlung sind: Vergleichswerte kurz im Speicher halten
+_remote_cache: dict[str, dict] = {}
+
+
 @router.get("/game/candidates")
 def game_candidates(s: Session = SessionDep):
-    """Zigarren mit vollständigem Aromaprofil – ohne die Werte zu verraten."""
+    """Zigarren der Sammlung mit vollständigem Aromaprofil – ohne die Werte zu verraten."""
     out = []
     for c in s.exec(select(Cigar).order_by(Cigar.name)).all():
         prof, _, source = _profile(s, c.id)
@@ -82,8 +86,57 @@ def game_candidates(s: Session = SessionDep):
     return out
 
 
+class RemoteIn(BaseModel):
+    url: str
+
+
+@router.post("/game/remote")
+async def game_remote(body: RemoteIn, s: Session = SessionDep):
+    """Beliebige Zigarre von cigarworld zum Spielen vorbereiten, ohne sie in die Sammlung aufzunehmen."""
+    from .scraper import client
+    from .scraper.parser import ParseError, ids_from_url, normalize_url, parse_product, url_kind
+    try:
+        url = normalize_url(body.url)
+        if url_kind(url) != "variant":
+            raise ValueError("Bitte ein einzelnes Format wählen (keine Serie, kein Sampler)")
+        _, variant_id = ids_from_url(url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    # Schon in der Sammlung? Dann normal spielen
+    existing = s.exec(select(Cigar).where(Cigar.cw_variant_id == variant_id)).first()
+    if existing and _profile(s, existing.id)[0]:
+        return {"kind": "collection", "id": existing.id, "name": existing.name,
+                "image": f"/images/{existing.image_file}" if existing.image_file else None}
+    try:
+        p = parse_product(await client.fetch(url), url)
+    except FileNotFoundError:
+        raise HTTPException(404, "Seite bei cigarworld nicht gefunden")
+    except ParseError as e:
+        raise HTTPException(502, f"Seite konnte nicht gelesen werden: {e}")
+    if not p.aromas:
+        raise HTTPException(422, "Für diese Zigarre gibt es bei cigarworld (noch) kein Aromaprofil")
+    _remote_cache[variant_id] = {"name": p.name, "url": url, "aromas": p.aromas, "image": p.image_url,
+                                 "count": p.aroma_count}
+    played = s.exec(select(func.count(GameRound.id)).where(GameRound.cw_variant_id == variant_id)).one()
+    return {"kind": "remote", "key": variant_id, "name": p.name, "image": p.image_url, "url": url,
+            "played": played}
+
+
 class GuessIn(BaseModel):
     aromas: dict[str, int]
+
+
+def _score_round(s: Session, truth: dict, source: str, guess_in: dict, prev_filter, round_fields: dict) -> dict:
+    guess = {k: max(0, min(8, int(guess_in.get(k, 0)))) for k in AROMA_KEYS}
+    diffs = {k: guess[k] - truth[k] for k in AROMA_KEYS}
+    mad = sum(abs(v) for v in diffs.values()) / len(AROMA_KEYS)
+    score = round(max(0.0, 1 - mad / 4) * 100)  # 0 Abweichung = 100, Ø 4 Punkte daneben = 0
+    best = s.exec(select(func.max(GameRound.score)).where(prev_filter)).one()
+    s.add(GameRound(score=score, truth_json=json.dumps(truth), **round_fields, **aroma_fields(guess)))
+    s.commit()
+    return {"truth": truth, "source": source, "guess": guess, "diffs": diffs, "score": score,
+            "hits": [k for k, v in diffs.items() if abs(v) <= 1], "previous_best": best,
+            "dominant": sorted(AROMA_KEYS, key=lambda k: -truth[k])[:3]}
 
 
 @router.post("/game/{cigar_id}/guess")
@@ -91,17 +144,18 @@ def game_guess(cigar_id: int, body: GuessIn, s: Session = SessionDep):
     truth, _, source = _profile(s, cigar_id)
     if not truth:
         raise HTTPException(404, "Für diese Zigarre gibt es kein Aromaprofil")
-    guess = {k: max(0, min(8, int(body.aromas.get(k, 0)))) for k in AROMA_KEYS}
-    diffs = {k: guess[k] - truth[k] for k in AROMA_KEYS}
-    mad = sum(abs(v) for v in diffs.values()) / len(AROMA_KEYS)
-    score = round(max(0.0, 1 - mad / 4) * 100)  # 0 Abweichung = 100, Ø 4 Punkte daneben = 0
-    best = s.exec(select(func.max(GameRound.score)).where(GameRound.cigar_id == cigar_id)).one()
-    s.add(GameRound(cigar_id=cigar_id, score=score, **aroma_fields(guess)))
-    s.commit()
-    hits = [k for k, v in diffs.items() if abs(v) <= 1]
-    return {"truth": truth, "source": source, "guess": guess, "diffs": diffs, "score": score,
-            "hits": hits, "previous_best": best,
-            "dominant": sorted(AROMA_KEYS, key=lambda k: -truth[k])[:3]}
+    c = s.get(Cigar, cigar_id)
+    return _score_round(s, truth, source, body.aromas, GameRound.cigar_id == cigar_id,
+                        {"cigar_id": cigar_id, "cw_variant_id": c.cw_variant_id, "name": c.name})
+
+
+@router.post("/game/remote/{variant_id}/guess")
+def game_remote_guess(variant_id: str, body: GuessIn, s: Session = SessionDep):
+    info = _remote_cache.get(variant_id)
+    if not info:
+        raise HTTPException(410, "Bitte die Zigarre neu laden (Server wurde neu gestartet)")
+    return _score_round(s, info["aromas"], "cigarworld", body.aromas, GameRound.cw_variant_id == variant_id,
+                        {"cw_variant_id": variant_id, "name": info["name"]})
 
 
 @router.get("/game/stats")
@@ -110,23 +164,123 @@ def game_stats(s: Session = SessionDep):
     if not rounds:
         return {"rounds": 0, "avg": None, "best": None, "recent": [], "per_aroma": {}}
     names = {c.id: c.name for c in s.exec(select(Cigar)).all()}
-    # Wo liegst Du im Schnitt daneben? (positiv = überschätzt)
-    per_aroma = {}
-    truths = {}
-    for r in rounds:
-        if r.cigar_id not in truths:
-            truths[r.cigar_id] = _profile(s, r.cigar_id)[0]
+
+    def truth_of(r):
+        if r.truth_json:
+            return json.loads(r.truth_json)
+        return _profile(s, r.cigar_id)[0] if r.cigar_id else None
+
+    truths = {r.id: truth_of(r) for r in rounds}
+    per_aroma = {}  # positiv = Du überschätzt dieses Aroma
     for k in AROMA_KEYS:
-        vals = [getattr(r, f"aroma_{k}") - truths[r.cigar_id][k]
-                for r in rounds if truths.get(r.cigar_id) and getattr(r, f"aroma_{k}") is not None]
+        vals = [getattr(r, f"aroma_{k}") - truths[r.id][k]
+                for r in rounds if truths.get(r.id) and getattr(r, f"aroma_{k}") is not None]
         per_aroma[k] = round(sum(vals) / len(vals), 1) if vals else None
     return {
         "rounds": len(rounds),
         "avg": round(sum(r.score for r in rounds) / len(rounds)),
         "best": max(r.score for r in rounds),
-        "recent": [{"cigar_id": r.cigar_id, "name": names.get(r.cigar_id), "score": r.score,
-                    "played_at": r.played_at} for r in rounds[:10]],
+        "recent": [{"cigar_id": r.cigar_id, "name": r.name or names.get(r.cigar_id), "score": r.score,
+                    "remote": r.cigar_id is None, "played_at": r.played_at} for r in rounds[:10]],
         "per_aroma": per_aroma,
+    }
+
+
+# ---------------------------------------------------------------- Humidor-Statistik
+
+def _price_info(s: Session, cigar_id: int) -> tuple[Optional[float], Optional[str]]:
+    """Neuester bekannter Preis und seine Herkunft ('cigarworld' oder 'excel')."""
+    snap = s.exec(
+        select(Snapshot).where(Snapshot.cigar_id == cigar_id, Snapshot.price_single.is_not(None))
+        .order_by(Snapshot.fetched_at.desc(), Snapshot.id.desc())
+    ).first()
+    return (snap.price_single, snap.source) if snap else (None, None)
+
+
+def _strength_bucket(v: Optional[int]) -> Optional[str]:
+    return None if v is None else "mild" if v <= 3 else "mittel" if v <= 5 else "kräftig"
+
+
+def _price_bucket(v: Optional[float]) -> Optional[str]:
+    if v is None:
+        return None
+    return "unter 5 €" if v < 5 else "5–10 €" if v < 10 else "10–15 €" if v < 15 else "ab 15 €"
+
+
+UNKNOWN = "unbekannt"
+
+
+def _distribution(rows: list[dict], key, split: bool = False, order: list[str] | None = None) -> list[dict]:
+    """Anteile nach Stückzahl. Fehlende Angaben landen als 'unbekannt' am Ende.
+    split=True: Werte wie 'Honduras, Nicaragua' werden auf die Länder gleichmäßig verteilt."""
+    counts: dict[str, float] = {}
+    total = sum(r["qty"] for r in rows)
+    for r in rows:
+        raw = key(r)
+        parts = [p.strip() for p in raw.split(",") if p.strip()] if (split and raw) else ([raw] if raw else [])
+        if not parts:
+            counts[UNKNOWN] = counts.get(UNKNOWN, 0) + r["qty"]
+            continue
+        for p in parts:
+            counts[p] = counts.get(p, 0) + r["qty"] / len(parts)
+    items = sorted(counts.items(), key=lambda x: (x[0] == UNKNOWN, -x[1]))
+    if order:
+        items = sorted(items, key=lambda x: order.index(x[0]) if x[0] in order else len(order))
+    return [{"label": k, "pieces": round(v, 1), "share": round(100 * v / total, 1) if total else 0}
+            for k, v in items]
+
+
+@router.get("/stats/humidor")
+def humidor_stats(s: Session = SessionDep):
+    items = s.exec(select(HumidorItem).where(HumidorItem.quantity > 0)).all()
+    wish = s.exec(select(func.count(HumidorItem.id)).where(HumidorItem.wish == True)).one()  # noqa: E712
+    rows = []
+    for h in items:
+        c = s.get(Cigar, h.cigar_id)
+        if not c:
+            continue
+        series = s.get(Series, c.series_id)
+        brand = s.get(Brand, series.brand_id) if series else None
+        price, price_source = _price_info(s, c.id)
+        prof, strength, _ = _profile(s, c.id)
+        rows.append({"cigar": c, "qty": h.quantity, "price": price, "price_source": price_source,
+                     "paid": h.purchase_price, "strength": strength, "brand": brand.name if brand else None})
+
+    pieces = sum(r["qty"] for r in rows)
+    priced = [r for r in rows if r["price"] is not None]
+    value = sum(r["qty"] * r["price"] for r in priced)
+    paid_known = [r for r in rows if r["paid"] is not None]
+    no_price = [{"id": r["cigar"].id, "name": r["cigar"].name, "qty": r["qty"]} for r in rows if r["price"] is None]
+    old_price = [{"id": r["cigar"].id, "name": r["cigar"].name} for r in rows if r["price_source"] == "excel"]
+    not_linked = [{"id": r["cigar"].id, "name": r["cigar"].name} for r in rows if not r["cigar"].cw_url]
+    top = sorted(priced, key=lambda r: -r["qty"] * r["price"])[:5]
+
+    c = lambda r: r["cigar"]  # noqa: E731
+    return {
+        "pieces": pieces,
+        "kinds": len(rows),
+        "wish": wish,
+        "value": round(value, 2),
+        "value_pieces": sum(r["qty"] for r in priced),  # wie viele Stück im Wert stecken
+        "avg_price": round(value / sum(r["qty"] for r in priced), 2) if priced else None,
+        "paid": round(sum(r["qty"] * r["paid"] for r in paid_known), 2) if paid_known else None,
+        "paid_pieces": sum(r["qty"] for r in paid_known),
+        "top": [{"id": c(r).id, "name": c(r).name, "qty": r["qty"], "value": round(r["qty"] * r["price"], 2)}
+                for r in top],
+        "issues": {"no_price": no_price, "old_price": old_price, "not_linked": not_linked},
+        "distributions": [
+            {"key": "country", "label": "Herkunftsland", "items": _distribution(rows, lambda r: c(r).country)},
+            {"key": "wrapper_property", "label": "Deckblatt-Art", "items": _distribution(rows, lambda r: c(r).wrapper_property)},
+            {"key": "wrapper_variety", "label": "Deckblatt-Sorte", "items": _distribution(rows, lambda r: c(r).wrapper_variety)},
+            {"key": "wrapper_country", "label": "Deckblatt-Land", "items": _distribution(rows, lambda r: c(r).wrapper_country, split=True)},
+            {"key": "binder_country", "label": "Umblatt-Land", "items": _distribution(rows, lambda r: c(r).binder_country, split=True)},
+            {"key": "filler_country", "label": "Einlage-Länder", "items": _distribution(rows, lambda r: c(r).filler_country, split=True)},
+            {"key": "strength", "label": "Stärke", "items": _distribution(rows, lambda r: _strength_bucket(r["strength"]), order=["mild", "mittel", "kräftig", UNKNOWN])},
+            {"key": "format", "label": "Format", "items": _distribution(rows, lambda r: c(r).format_name)},
+            {"key": "manufacture", "label": "Herstellungsart", "items": _distribution(rows, lambda r: c(r).manufacture)},
+            {"key": "price", "label": "Preisklasse (Stückpreis)", "items": _distribution(rows, lambda r: _price_bucket(r["price"]), order=["unter 5 €", "5–10 €", "10–15 €", "ab 15 €", UNKNOWN])},
+            {"key": "brand", "label": "Marke", "items": _distribution(rows, lambda r: r["brand"])},
+        ],
     }
 
 

@@ -1,7 +1,7 @@
 <script>
   // Aroma-Spiel: Aromen einer Zigarre selbst einschätzen, dann mit cigarworld vergleichen.
   import { onMount } from 'svelte';
-  import { api, AROMAS } from '$lib/api.js';
+  import { api, AROMAS, CW } from '$lib/api.js';
   import AromaRose from '$lib/AromaRose.svelte';
 
   const YOU = '#2f6f8f';
@@ -12,6 +12,45 @@
   let result = $state(null);
   let busy = $state(false);
   let error = $state('');
+  let q = $state('');
+  let results = $state([]);
+  let added = $state(null);
+  let timer;
+
+  // Suche im cigarworld-Katalog (auch Zigarren, die nicht in Deiner Sammlung sind)
+  function onSearch() {
+    clearTimeout(timer);
+    if (q.trim().length < 2) {
+      results = [];
+      return;
+    }
+    timer = setTimeout(async () => {
+      const r = await api.get(`/catalog/search?q=${encodeURIComponent(q)}`).catch(() => []);
+      results = r.filter((x) => !x.url.includes('/zigarren/sampler/'));
+    }, 200);
+  }
+
+  async function pickRemote(entry) {
+    error = '';
+    try {
+      const r = await api.post('/game/remote', { url: entry.url }, CW('Lade Aromaprofil von cigarworld …'));
+      if (r.kind === 'collection') pick(candidates.find((c) => c.id === r.id) ?? { id: r.id, name: r.name, image: r.image });
+      else pick({ remote: true, key: r.key, name: r.name, image: r.image, url: r.url, played: r.played });
+      q = '';
+      results = [];
+    } catch (e) {
+      error = e.message;
+    }
+  }
+
+  async function addToCollection() {
+    try {
+      const { id } = await api.post('/cigars', { url: cigar.url }, CW('Nehme Zigarre in die Sammlung auf …'));
+      added = id;
+    } catch (e) {
+      error = e.message;
+    }
+  }
 
   function blank() {
     return Object.fromEntries(AROMAS.map((a) => [a.key, 0]));
@@ -28,6 +67,7 @@
     guess = blank();
     result = null;
     error = '';
+    added = null;
   }
   function random() {
     if (!candidates.length) return;
@@ -40,9 +80,10 @@
   async function reveal() {
     busy = true;
     try {
-      result = await api.post(`/game/${cigar.id}/guess`, { aromas: guess });
+      const path = cigar.remote ? `/game/remote/${cigar.key}/guess` : `/game/${cigar.id}/guess`;
+      result = await api.post(path, { aromas: guess });
       stats = await api.get('/game/stats');
-      candidates = candidates.map((c) => (c.id === cigar.id ? { ...c, played: c.played + 1 } : c));
+      if (!cigar.remote) candidates = candidates.map((c) => (c.id === cigar.id ? { ...c, played: c.played + 1 } : c));
     } catch (e) {
       error = e.message;
     }
@@ -53,7 +94,7 @@
     s >= 85 ? 'Profi-Gaumen!' : s >= 70 ? 'Sehr gut getroffen' : s >= 50 ? 'Ordentlich' : s >= 30 ? 'Da geht noch was' : 'Übung macht den Meister';
   const diffClass = (d) => (Math.abs(d) <= 1 ? 'good' : Math.abs(d) === 2 ? 'mid' : 'bad');
   const label = (k) => AROMAS.find((a) => a.key === k)?.label;
-  const isRecord = $derived(result && (result.previous_best == null || result.score > result.previous_best));
+  const isRecord = $derived(result && result.previous_best != null && result.score > result.previous_best);
 
   const tendencies = $derived(
     stats?.per_aroma
@@ -77,12 +118,30 @@
       {#if !cigar}
         <div class="card start">
           <h2>Welche Zigarre?</h2>
-          <button onclick={random} disabled={!candidates.length}>🎲 Zufällige Zigarre</button>
-          <select onchange={(e) => pick(candidates.find((c) => c.id === Number(e.currentTarget.value)))}>
-            <option value="">… oder aus der Sammlung wählen</option>
-            {#each candidates as c}<option value={c.id}>{c.name}{c.played ? ` (${c.played}× gespielt)` : ''}</option>{/each}
-          </select>
-          {#if !candidates.length}<p class="muted small">Es gibt noch keine Zigarre mit Aromaprofil.</p>{/if}
+          <div class="row">
+            <button onclick={random} disabled={!candidates.length}>🎲 Zufällige aus der Sammlung</button>
+            <select onchange={(e) => pick(candidates.find((c) => c.id === Number(e.currentTarget.value)))}>
+              <option value="">… oder aus der Sammlung wählen</option>
+              {#each candidates as c}<option value={c.id}>{c.name}{c.played ? ` (${c.played}× gespielt)` : ''}</option>{/each}
+            </select>
+          </div>
+          <label class="search">
+            Oder irgendeine Zigarre von cigarworld – z. B. eine, die Du bei Freunden geraucht hast
+            <input bind:value={q} oninput={onSearch} placeholder="Name suchen, z. B. padron 1964" />
+          </label>
+          {#if results.length}
+            <div class="results">
+              {#each results as r (r.variant_id)}
+                <button class="ghost result" onclick={() => pickRemote(r)}>
+                  <span>{r.name}</span>
+                  <span class="muted small">{r.country}{r.known ? ' · in Deiner Sammlung' : ''}</span>
+                </button>
+              {/each}
+            </div>
+          {:else if q.trim().length >= 2}
+            <p class="muted small">Keine Treffer im Suchindex.</p>
+          {/if}
+          {#if error}<p class="error">{error}</p>{/if}
         </div>
       {:else}
         <div class="card">
@@ -90,6 +149,7 @@
             {#if cigar.image}<img class="product" src={cigar.image} alt="" />{/if}
             <div>
               <h2>{cigar.name}</h2>
+              {#if cigar.remote}<p class="muted small remote">von cigarworld · nicht in Deiner Sammlung{cigar.played ? ` · ${cigar.played}× gespielt` : ''}</p>{/if}
               <div class="row">
                 <button class="ghost small" onclick={random}>Andere Zigarre</button>
                 <button class="ghost small" onclick={() => (cigar = null)}>Liste</button>
@@ -149,7 +209,13 @@
             <div class="row actions">
               <button onclick={random}>Nächste Zigarre</button>
               <button class="ghost" onclick={() => pick(cigar)}>Diese nochmal</button>
-              <a class="btn ghost" href="/cigar/{cigar.id}">Zum Steckbrief</a>
+              {#if !cigar.remote}
+                <a class="btn ghost" href="/cigar/{cigar.id}">Zum Steckbrief</a>
+              {:else if added}
+                <a class="btn ghost" href="/cigar/{added}">In Sammlung aufgenommen – zum Steckbrief</a>
+              {:else}
+                <button class="ghost" onclick={addToCollection}>In Sammlung aufnehmen</button>
+              {/if}
             </div>
           {/if}
           {#if error}<p class="error">{error}</p>{/if}
@@ -176,7 +242,7 @@
         <h3>Letzte Runden</h3>
         <ul class="recent">
           {#each stats.recent as r}
-            <li><span>{r.name}</span><strong>{r.score}</strong></li>
+            <li><span>{r.name}{r.remote ? ' (extern)' : ''}</span><strong>{r.score}</strong></li>
           {/each}
         </ul>
       {:else}
@@ -189,7 +255,11 @@
 <style>
   .intro { max-width: 720px; }
   .layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
-  .start { display: grid; gap: 12px; justify-items: start; }
+  .start { display: grid; gap: 14px; }
+  .search input { width: 100%; }
+  .results { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; }
+  .result { display: flex; justify-content: space-between; gap: 12px; text-align: left; color: var(--ink); border-color: var(--line); }
+  .remote { margin: -4px 0 6px; }
   .cigar { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
   .cigar img { width: 72px; height: 72px; object-fit: contain; border-radius: 10px; }
   .board { display: grid; gap: 20px; grid-template-columns: minmax(260px, 340px) 1fr; align-items: start; }
