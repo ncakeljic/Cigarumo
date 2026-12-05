@@ -373,9 +373,10 @@ def parse_sitemap(xml: str) -> list[dict]:
             continue
         segments = path.strip("/").split("/")
         m = VARIANT_RE.search(segments[-1])
-        if not m or len(segments) != 3:
+        # /zigarren/<land>/<name>-<id>  oder  /zigarren/kuba/<kategorie>/<name>-<id>
+        if not m or len(segments) not in (3, 4):
             continue
-        slug = segments[2][: m.start()]
+        slug = segments[-1][: m.start()]
         out.append({
             "variant_id": f"{m.group(1)}_{m.group(2)}",
             "url": f"https://{CW_HOST}{path}",

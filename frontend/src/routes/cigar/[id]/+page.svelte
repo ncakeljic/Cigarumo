@@ -5,6 +5,7 @@
   import AromaRose from '$lib/AromaRose.svelte';
   import PropBars from '$lib/PropBars.svelte';
   import SessionForm from '$lib/SessionForm.svelte';
+  import PriceChart from '$lib/PriceChart.svelte';
 
   const fmtDate = (x) => (x ? new Date(x).toLocaleDateString('de-DE') : '');
   let d = $state(null);
@@ -12,13 +13,14 @@
   let busy = $state(false);
   let showForm = $state(false);
   let editing = $state(null);
-  let hum = $state({ quantity: 0, wish: false, purchase_price: null });
+  let hum = $state({ quantity: 0, wish: false, purchase_price: null, note: null });
   let showAllReviews = $state(false);
+  let linkUrl = $state('');
 
   async function load() {
     try {
       d = await api.get(`/cigars/${page.params.id}`);
-      hum = d.humidor ?? { quantity: 0, wish: false, purchase_price: null };
+      hum = d.humidor ?? { quantity: 0, wish: false, purchase_price: null, note: null };
     } catch (e) {
       error = e.message;
     }
@@ -56,6 +58,19 @@
     busy = true;
     try {
       await api.post(`/cigars/${d.id}/refresh`);
+      await load();
+    } catch (e) {
+      error = e.message;
+    }
+    busy = false;
+  }
+
+  async function link() {
+    busy = true;
+    error = '';
+    try {
+      await api.post(`/cigars/${d.id}/link`, { url: linkUrl });
+      linkUrl = '';
       await load();
     } catch (e) {
       error = e.message;
@@ -109,11 +124,23 @@
         {#if d.my_rating}<span class="chip">★ {d.my_rating}/10 bei Dir</span>{/if}
       </div>
       <div class="row actions">
-        <a class="btn ghost" href={d.cigar.cw_url} target="_blank" rel="noreferrer">Bei cigarworld</a>
-        <button class="ghost" disabled={busy} onclick={refresh}>{busy ? 'Aktualisiere …' : 'Daten aktualisieren'}</button>
+        {#if d.linked}
+          <a class="btn ghost" href={d.cigar.cw_url} target="_blank" rel="noreferrer">Bei cigarworld</a>
+          <button class="ghost" disabled={busy} onclick={refresh}>{busy ? 'Aktualisiere …' : 'Daten aktualisieren'}</button>
+        {/if}
         <button class="ghost" onclick={remove}>Löschen</button>
       </div>
-      <p class="muted small">Stand cigarworld: {fmtDate(d.snapshot?.fetched_at)}</p>
+      {#if !d.linked}
+        <div class="row link">
+          <input bind:value={linkUrl} placeholder="cigarworld-Link einfügen, um Daten zu holen" />
+          <button disabled={busy || !linkUrl} onclick={link}>{busy ? 'Lade …' : 'Verknüpfen'}</button>
+        </div>
+        <p class="muted small">Nicht mit cigarworld verknüpft – angezeigt werden die Werte aus Deiner Excel.</p>
+      {:else if d.pending}
+        <p class="muted small">Fakten und aktueller Preis werden gerade von cigarworld geholt …</p>
+      {:else}
+        <p class="muted small">Stand cigarworld: {fmtDate(d.snapshot?.fetched_at)}</p>
+      {/if}
     </div>
   </section>
 
@@ -123,7 +150,7 @@
       {#if d.snapshot?.aromas}
         <AromaRose size={340} profiles={[{ values: d.snapshot.aromas }, ...(myAromas ? [{ values: myAromas, color: '#2f6f8f' }] : [])]} />
         <p class="muted small">
-          Farbig: Durchschnitt aus {d.snapshot.aroma_count} cigarworld-Bewertungen.
+          {#if d.snapshot.source === 'excel'}Farbig: Werte aus Deiner Excel.{:else}Farbig: Durchschnitt aus {d.snapshot.aroma_count} cigarworld-Bewertungen.{/if}
           {#if myAromas}<span style="color:#2f6f8f">Blaue Linie: Deine Wahrnehmung.</span>{/if}
         </p>
       {:else}
@@ -143,8 +170,14 @@
         <label>Kaufpreis € <input type="number" step="0.01" bind:value={hum.purchase_price} onchange={saveHumidor} style="width:100px" /></label>
         <label class="check"><input type="checkbox" bind:checked={hum.wish} onchange={saveHumidor} /> Wunschliste</label>
       </div>
+      <label class="mt-s">Notiz <input bind:value={hum.note} onchange={saveHumidor} placeholder="z. B. Lagerort, Anlass" /></label>
     </div>
   </div>
+
+  <section class="card">
+    <h2>Preisverlauf</h2>
+    <PriceChart points={d.price_history} />
+  </section>
 
   <section class="card">
     <div class="row between">
@@ -157,7 +190,7 @@
     {#each d.smoke_sessions as s (s.id)}
       <div class="session">
         <div class="row between">
-          <strong>{fmtDate(s.date)}{s.overall ? ` · ★ ${s.overall}/10` : ''}{s.duration_min ? ` · ${s.duration_min} min` : ''}</strong>
+          <strong>{s.date ? fmtDate(s.date) : 'ohne Datum'}{s.overall ? ` · ★ ${s.overall}/10` : ''}{s.duration_min ? ` · ${s.duration_min} min` : ''}</strong>
           <span class="row">
             <button class="ghost small" onclick={() => { editing = s; showForm = true; }}>Bearbeiten</button>
             <button class="ghost small" onclick={() => deleteSession(s)}>×</button>
@@ -206,6 +239,9 @@
   section.card { margin-bottom: 16px; }
   .between { justify-content: space-between; }
   .mt { margin-top: 20px; }
+  .mt-s { margin-top: 10px; }
+  .link { margin: 8px 0 4px; }
+  .link input { flex: 1; min-width: 220px; }
   .check { display: flex; flex-direction: row; align-items: center; gap: 6px; }
   .session, .review { border-top: 1px solid var(--line); padding: 10px 0; }
   .notes { white-space: pre-wrap; margin: 6px 0 0; }

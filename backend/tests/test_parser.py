@@ -124,3 +124,9 @@ def test_series_variants():
     <a href="/zigarren/nicaragua/other-1234_5">Fremd</a>"""
     v = parse_series_variants(html, "90009612")
     assert [x["name"] for x in v] == ["Robusto", "Toro"]
+
+
+def test_sitemap_cuba():
+    xml = "<url><loc>https://www.cigarworld.de/zigarren/kuba/regulares/h-upmann-magnum-54-01016_32884</loc></url>"
+    e = parse_sitemap(xml)[0]
+    assert e["variant_id"] == "01016_32884" and e["name"] == "h upmann magnum 54" and e["country"] == "kuba"

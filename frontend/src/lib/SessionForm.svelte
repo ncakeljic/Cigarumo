@@ -6,7 +6,7 @@
 
   const today = new Date().toISOString().slice(0, 10);
   let f = $state({
-    date: session?.date ?? today,
+    date: session ? (session.date ?? '') : '',
     duration_min: session?.duration_min ?? '',
     overall: session?.overall ?? 7,
     strength: session?.strength ?? '',
@@ -27,6 +27,7 @@
     saving = true;
     await onsave({
       ...f,
+      date: f.date || null,
       duration_min: num(f.duration_min),
       overall: num(f.overall),
       strength: num(f.strength),
@@ -43,7 +44,13 @@
 
 <form class="grid form" onsubmit={submit}>
   <div class="row">
-    <label>Datum <input type="date" bind:value={f.date} required /></label>
+    <label>Datum (optional)
+      <span class="row nowrap">
+        <input type="date" bind:value={f.date} />
+        {#if !f.date}<button type="button" class="ghost tiny" onclick={() => (f.date = today)}>Heute</button>
+        {:else}<button type="button" class="ghost tiny" onclick={() => (f.date = '')}>×</button>{/if}
+      </span>
+    </label>
     <label>Rauchdauer (min) <input type="number" min="0" bind:value={f.duration_min} style="width:110px" /></label>
     <label>Gesamtnote: <strong>{f.overall}/10</strong> <input type="range" min="1" max="10" bind:value={f.overall} /></label>
   </div>
@@ -80,6 +87,8 @@
 <style>
   .form { border-top: 1px solid var(--line); padding: 12px 0; }
   .grow { flex: 1; min-width: 180px; }
+  .nowrap { flex-wrap: nowrap; gap: 6px; }
+  .tiny { padding: 6px 10px; }
   .check { display: flex; flex-direction: row; align-items: center; gap: 6px; }
   .aromas { display: grid; gap: 8px 20px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
   .slider span { display: flex; align-items: center; gap: 6px; }

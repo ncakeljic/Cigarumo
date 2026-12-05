@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlmodel import Session, delete as sa_delete, func, select
 
 from . import db, services
@@ -40,6 +40,16 @@ def _snapshot_dict(snap: Optional[Snapshot]) -> Optional[dict]:
     }
 
 
+def _price_history(snaps: list[Snapshot]) -> list[dict]:
+    """Ein Preis pro Tag (der letzte Abruf des Tages), chronologisch."""
+    by_day: dict = {}
+    for x in sorted(snaps, key=lambda x: (x.fetched_at, x.id)):
+        if x.price_single is not None:
+            by_day[x.fetched_at.date()] = {"date": x.fetched_at.date(), "price": x.price_single,
+                                           "source": x.source}
+    return list(by_day.values())
+
+
 def _session_dict(x: SmokeSession) -> dict:
     d = x.model_dump(exclude={f"aroma_{k}" for k in AROMA_KEYS})
     d["aromas"] = aroma_from_row(x)
@@ -67,6 +77,8 @@ def _cigar_summary(s: Session, c: Cigar) -> dict:
         "sessions": stats[0], "my_rating": round(stats[1], 1) if stats[1] else None,
         "last_smoked": stats[2], "stock": hum.quantity if hum else 0,
         "wish": hum.wish if hum else False, "delisted": c.delisted,
+        "linked": bool(c.cw_url),
+        "pending": bool(c.cw_url) and (snap is None or snap.source != "cigarworld"),
     }
 
 
@@ -154,16 +166,14 @@ def get_cigar(cigar_id: int, s: Session = SessionDep):
     ).all()
     sessions = s.exec(
         select(SmokeSession).where(SmokeSession.cigar_id == c.id)
-        .order_by(SmokeSession.date.desc(), SmokeSession.id.desc())
+        .order_by(SmokeSession.date.desc().nulls_last(), SmokeSession.id.desc())
     ).all()
     hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == c.id)).first()
     data = _cigar_summary(s, c)
     data.update({
         "cigar": c.model_dump(exclude={"facts_json"}),
         "snapshot": _snapshot_dict(snaps[-1] if snaps else None),
-        "price_history": [
-            {"date": x.fetched_at.date(), "price": x.price_single} for x in snaps if x.price_single
-        ],
+        "price_history": _price_history(snaps),
         "reviews": [
             {**r.model_dump(exclude={f"aroma_{k}" for k in AROMA_KEYS}), "aromas": aroma_from_row(r)}
             for r in reviews
@@ -172,6 +182,21 @@ def get_cigar(cigar_id: int, s: Session = SessionDep):
         "humidor": hum.model_dump() if hum else None,
     })
     return data
+
+
+@router.post("/cigars/{cigar_id}/link")
+async def link_cigar(cigar_id: int, body: UrlIn):
+    try:
+        await services.link_cigar(cigar_id, body.url)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, "Seite bei cigarworld nicht gefunden")
+    except ParseError as e:
+        raise HTTPException(502, f"Seite konnte nicht gelesen werden: {e}")
+    return {"ok": True}
 
 
 @router.post("/cigars/{cigar_id}/refresh")
@@ -200,7 +225,7 @@ def delete_cigar(cigar_id: int, s: Session = SessionDep):
 # ---------------------------------------------------------------- Sessions
 
 class SessionIn(BaseModel):
-    date: dt.date = Field(default_factory=dt.date.today)
+    date: Optional[dt.date] = None
     duration_min: Optional[int] = None
     overall: Optional[int] = None
     strength: Optional[int] = None

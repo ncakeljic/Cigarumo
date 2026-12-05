@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, db, services
 from .api import router
+from .importer import import_excel_seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("cigarumo")
@@ -22,7 +23,15 @@ async def _catalog_job():
         log.warning("Katalog-Abgleich fehlgeschlagen: %s", e)
 
 
-async def _startup_catalog():
+async def _startup_tasks():
+    # 1. Excel-Daten einmalig übernehmen (schnell, ohne Internet)
+    try:
+        import_excel_seed()
+    except Exception as e:
+        log.exception("Excel-Import fehlgeschlagen: %s", e)
+    # 2. Fehlende cigarworld-Daten ergänzen (dauert einige Minuten, höflich langsam)
+    await services.enrich_missing()
+    # 3. Suchindex aufbauen, falls leer oder älter als eine Woche
     if services.catalog_is_stale():
         await _catalog_job()
 
@@ -35,9 +44,9 @@ async def lifespan(app: FastAPI):
         scheduler = AsyncIOScheduler(timezone="Europe/Berlin")
         scheduler.add_job(db.backup_now, "cron", hour=3, minute=30, id="backup")
         scheduler.add_job(_catalog_job, "cron", day_of_week="mon", hour=4, minute=10, id="catalog")
-        scheduler.add_job(services.refresh_watched, "cron", day_of_week="mon", hour=4, minute=40, id="prices")
+        scheduler.add_job(services.refresh_all, "cron", day_of_week="mon", hour=4, minute=40, id="prices")
         scheduler.start()
-        asyncio.create_task(_startup_catalog())
+        asyncio.create_task(_startup_tasks())
     yield
     if scheduler:
         scheduler.shutdown(wait=False)

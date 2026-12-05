@@ -117,10 +117,10 @@ class Review(AromaMixin, table=True):
 
 
 class SmokeSession(AromaMixin, table=True):
-    """Einmal geraucht = eine Session. Eigene Aromawerte optional (0-8)."""
+    """Einmal geraucht = eine Session. Datum und eigene Aromawerte (0-8) sind optional."""
     id: Optional[int] = Field(default=None, primary_key=True)
     cigar_id: int = Field(foreign_key="cigar.id", index=True)
-    date: dt.date = Field(default_factory=dt.date.today)
+    date: Optional[dt.date] = None
     duration_min: Optional[int] = None
     overall: Optional[int] = None  # 1-10
     strength: Optional[int] = None  # 0-8

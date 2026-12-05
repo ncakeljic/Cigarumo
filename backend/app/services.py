@@ -12,7 +12,7 @@ from .db import engine
 from .models import (Brand, CatalogEntry, Cigar, HumidorItem, Meta, Review,
                      Series, Snapshot)
 from .scraper import client
-from .scraper.parser import (ParsedProduct, normalize_url, parse_product,
+from .scraper.parser import (ParsedProduct, ids_from_url, normalize_url, parse_product,
                              parse_series_variants, parse_sitemap, url_kind)
 
 log = logging.getLogger("cigarumo")
@@ -41,9 +41,21 @@ def _get_or_create_series(s: Session, p: ParsedProduct, brand: Brand) -> Series:
     if not series:
         series = Series(brand_id=brand.id, name=p.series, cw_series_id=p.series_cw_id,
                         cw_path=p.series_path)
-        s.add(series)
-        s.flush()
+    # Namen und Marke immer auf den cigarworld-Stand bringen (z. B. nach dem Excel-Import)
+    series.name, series.brand_id, series.cw_path = p.series, brand.id, p.series_path
+    s.add(series)
+    s.flush()
     return series
+
+
+def _cleanup_orphans(s: Session) -> None:
+    used_series = select(Cigar.series_id)
+    for x in s.exec(select(Series).where(Series.id.not_in(used_series))).all():
+        s.delete(x)
+    s.flush()
+    used_brands = select(Series.brand_id)
+    for b in s.exec(select(Brand).where(Brand.id.not_in(used_brands))).all():
+        s.delete(b)
 
 
 def store_product(s: Session, p: ParsedProduct) -> Cigar:
@@ -53,6 +65,7 @@ def store_product(s: Session, p: ParsedProduct) -> Cigar:
     cigar = s.exec(select(Cigar).where(Cigar.cw_variant_id == p.variant_id)).first()
     if not cigar:
         cigar = Cigar(series_id=series.id, name=p.name, cw_variant_id=p.variant_id)
+    cigar.series_id = series.id
     cigar.name, cigar.format_name, cigar.cw_url = p.name, p.format_name, p.url
     for f in CIGAR_FIELDS:
         setattr(cigar, f, getattr(p, f))
@@ -77,6 +90,8 @@ def store_product(s: Session, p: ParsedProduct) -> Cigar:
             text=r.text, price_value=r.price_value, quality=r.quality, strength=r.strength,
             **aroma_fields(r.aromas),
         ))
+    s.flush()
+    _cleanup_orphans(s)
     return cigar
 
 
@@ -123,8 +138,10 @@ async def add_or_refresh(url: str) -> int:
 async def refresh_cigar(cigar_id: int) -> None:
     with Session(engine) as s:
         cigar = s.get(Cigar, cigar_id)
-        if not cigar or not cigar.cw_url:
+        if not cigar:
             raise LookupError("Zigarre nicht gefunden")
+        if not cigar.cw_url:
+            raise LookupError("Zigarre ist nicht mit cigarworld verknüpft")
         url = cigar.cw_url
     try:
         await add_or_refresh(url)
@@ -137,11 +154,11 @@ async def refresh_cigar(cigar_id: int) -> None:
         raise
 
 
-async def refresh_watched() -> int:
-    """Wöchentlicher Job: Zigarren im Humidor und auf der Wunschliste neu abrufen."""
+async def refresh_all() -> int:
+    """Wöchentlicher Job: alle mit cigarworld verknüpften Zigarren neu abrufen (Preisverlauf)."""
     with Session(engine) as s:
         ids = s.exec(
-            select(HumidorItem.cigar_id).where((HumidorItem.quantity > 0) | (HumidorItem.wish == True))  # noqa: E712
+            select(Cigar.id).where(Cigar.cw_url.is_not(None), Cigar.delisted == False)  # noqa: E712
         ).all()
     done = 0
     for cid in ids:
@@ -150,7 +167,45 @@ async def refresh_watched() -> int:
             done += 1
         except Exception as e:
             log.warning("Abgleich für Zigarre %s fehlgeschlagen: %s", cid, e)
+    log.info("Wöchentlicher Abgleich: %s Zigarren aktualisiert", done)
     return done
+
+
+async def enrich_missing() -> int:
+    """Verknüpfte Zigarren, für die noch nie cigarworld-Daten geholt wurden (z. B. nach dem Excel-Import)."""
+    with Session(engine) as s:
+        fetched = select(Snapshot.cigar_id).where(Snapshot.source == "cigarworld")
+        ids = s.exec(
+            select(Cigar.id).where(Cigar.cw_url.is_not(None), Cigar.delisted == False,  # noqa: E712
+                                   Cigar.id.not_in(fetched))
+        ).all()
+    done = 0
+    for cid in ids:
+        try:
+            await refresh_cigar(cid)
+            done += 1
+        except Exception as e:
+            log.warning("Ergänzen von Zigarre %s fehlgeschlagen: %s", cid, e)
+    if ids:
+        log.info("Mit cigarworld ergänzt: %s von %s", done, len(ids))
+    return done
+
+
+async def link_cigar(cigar_id: int, url: str) -> None:
+    """Verknüpft eine Zigarre ohne cigarworld-Adresse nachträglich und holt die Daten."""
+    url = normalize_url(url)
+    _, variant_id = ids_from_url(url)
+    with Session(engine) as s:
+        cigar = s.get(Cigar, cigar_id)
+        if not cigar:
+            raise LookupError("Zigarre nicht gefunden")
+        other = s.exec(select(Cigar).where(Cigar.cw_variant_id == variant_id)).first()
+        if other and other.id != cigar_id:
+            raise ValueError(f"Diese cigarworld-Seite gehört schon zu „{other.name}“")
+        cigar.cw_variant_id, cigar.cw_url, cigar.delisted = variant_id, url, False
+        s.add(cigar)
+        s.commit()
+    await add_or_refresh(url)
 
 
 # ---------------------------------------------------------------- Katalog

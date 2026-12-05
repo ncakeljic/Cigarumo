@@ -22,7 +22,9 @@ def _sqlite_pragmas(dbapi_conn, _):
 
 def init_db() -> None:
     from . import models  # noqa: F401  (registriert die Tabellen)
+    from .migrations import migrate
     SQLModel.metadata.create_all(engine)
+    migrate(engine)
 
 
 def get_session():

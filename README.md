@@ -88,7 +88,14 @@ Dann http://localhost:5173 öffnen – `/api` wird an das Backend auf Port 8000 
 | --- | --- |
 | täglich 03:30 | Backup der Datenbank nach `~/cigarumo-data/backups` (14 werden behalten) |
 | montags 04:10 | Suchindex aus der cigarworld-Sitemap aktualisieren |
-| montags 04:40 | Preise und Daten der Zigarren im Humidor und auf der Wunschliste abgleichen |
+| montags 04:40 | Preise und Daten aller mit cigarworld verknüpften Zigarren abrufen (Preisverlauf) |
+
+## Excel-Import
+
+Beim ersten Start übernimmt der Pi einmalig die Werte aus `backend/app/seed/excel_seed.json`
+(Deine ursprüngliche Excel, Preise mit Datum 01.01.2024). Bereits vorhandene Zigarren werden nicht
+verändert, sie bekommen nur den Excel-Preis als ersten Punkt im Preisverlauf. Danach ergänzt der Pi
+im Hintergrund Bilder, Fakten und aktuelle Preise von cigarworld (ca. 10 Minuten).
 
 ## Fairness gegenüber cigarworld
 
