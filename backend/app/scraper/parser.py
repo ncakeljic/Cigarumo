@@ -109,6 +109,8 @@ def normalize_url(url: str) -> str:
 def url_kind(url: str) -> str:
     """'variant' für ein Format, 'series' für eine Serie, sonst 'other'."""
     path = urlsplit(url).path
+    if path.startswith("/zigarren/sampler/") and VARIANT_RE.search(path):
+        return "sampler"
     if VARIANT_RE.search(path):
         return "variant"
     if path.startswith("/zigarren/") and SERIES_RE.search(path):
@@ -385,3 +387,95 @@ def parse_sitemap(xml: str) -> list[dict]:
             "lastmod": lastmod or None,
         })
     return out
+
+
+# ---------------------------------------------------------------- Sampler
+
+PRICE_RE = re.compile(r"(\d{1,4},\d{2})\s*(?:€|EUR)")
+QTY_RE = re.compile(r"^\s*(\d{1,2})\s*(?:x|×|stk\.?|stück)\s+", re.IGNORECASE)
+REPLACEMENT_HINT = re.compile(r"aktuell|ersetzt|ersatz|statt|derzeit|momentan", re.IGNORECASE)
+REPLACEMENT_PREFIX = re.compile(
+    r"^\s*(?:aktuell(?:e|er|es)?|derzeit|momentan|ersetzt durch|ersatz\s*:?|stattdessen|statt dessen)\s*(?::)?\s*",
+    re.IGNORECASE)
+FORMAT_WORDS = ["robusto", "toro", "corona", "churchill", "belicoso", "torpedo", "lancero",
+                "gordo", "petit corona", "perla", "lonsdale", "panetela", "short robusto"]
+
+
+def _price(text: str) -> float | None:
+    m = PRICE_RE.search(text or "")
+    return float(m.group(1).replace(",", ".")) if m else None
+
+
+def _strip_price(text: str) -> str:
+    return _clean(PRICE_RE.sub("", text or "").strip(" ,;-–")) or ""
+
+
+def parse_sampler(html: str, url: str) -> dict:
+    """Inhalt eines Samplers aus der Beschreibung.
+
+    Jede Listenzeile liefert die genannte Zigarre (meist mit Link und Preis) und – falls angegeben –
+    die aktuelle Ersatz-Zigarre aus einem Klammerzusatz wie „(Aktuelle Joya de Nicaragua Clasico 6,70€)“.
+    """
+    url = normalize_url(url)
+    soup = BeautifulSoup(html, "html.parser")
+    ld = _json_ld(soup)
+    product = next((i for i in ld if i.get("@type") == "Product"), {})
+    name = product.get("name") or _clean(soup.h1.get_text() if soup.h1 else None) or "Sampler"
+    img = product.get("image")
+    image_url = (img[0] if isinstance(img, list) else img) or None
+    offers = product.get("offers") or []
+    offers = offers if isinstance(offers, list) else [offers]
+    price = _num(str(offers[0].get("price"))) if offers else None
+    size = None
+    if offers:
+        q = (offers[0].get("priceSpecification") or {}).get("eligibleQuantity")
+        size = int(_num(str(q)) or 1) if q else None
+
+    facts = {}
+    for item in soup.select(".VariantInfo-item"):
+        k, v = item.select_one(".VariantInfo-itemName"), item.select_one(".VariantInfo-itemValue")
+        if k and v:
+            facts[_clean(k.get_text())] = _clean(v.get_text(" "))
+    fmt = facts.get("Format")
+    if not fmt:
+        low = name.lower()
+        fmt = next((w for w in sorted(FORMAT_WORDS, key=len, reverse=True) if w in low), None)
+
+    desc = soup.select_one("#tab-pane-description") or soup
+    intro = _clean(" ".join(p.get_text(" ") for p in desc.select("p")))
+    items = []
+    for li in desc.select("li"):
+        link = li.select_one("a[href]")
+        full = _clean(li.get_text(" ")) or ""
+        if not full:
+            continue
+        listed_url = None
+        if link and VARIANT_RE.search(link["href"].split("?")[0]):
+            try:
+                listed_url = normalize_url(link["href"].split("?")[0])
+            except ValueError:
+                listed_url = None
+        # Klammerzusätze: Ersatz-Zigarre erkennen
+        replacement_name = replacement_price = None
+        outside = full
+        for inner in re.findall(r"\(([^)]*)\)", full):
+            if REPLACEMENT_HINT.search(inner):
+                replacement_price = _price(inner)
+                replacement_name = _strip_price(REPLACEMENT_PREFIX.sub("", inner)) or None
+                outside = outside.replace(f"({inner})", " ")
+        qty = 1
+        m = QTY_RE.match(outside)
+        if m:
+            qty = int(m.group(1))
+            outside = outside[m.end():]
+        listed_name = _clean(link.get_text(" ")) if link else _strip_price(outside)
+        items.append({
+            "listed_name": listed_name,
+            "listed_url": listed_url,
+            "listed_price": _price(outside),
+            "replacement_name": replacement_name,
+            "replacement_price": replacement_price,
+            "quantity": qty,
+        })
+    return {"name": name, "url": url, "image_url": image_url, "price": price, "size": size,
+            "format": fmt, "intro": intro, "items": items}

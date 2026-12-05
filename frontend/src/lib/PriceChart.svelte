@@ -72,11 +72,11 @@
   <svg viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Preisverlauf">
     {#each yTicks as v}
       <line x1={L} x2={W - R} y1={Y(v)} y2={Y(v)} stroke="var(--line)" />
-      <text x={L - 8} y={Y(v) + 4} text-anchor="end" font-size="11" fill="var(--ink-soft)">{euro(v)}</text>
+      <text x={L - 8} y={Y(v) + 4} text-anchor="end" font-size="13" fill="var(--ink-soft)">{euro(v)}</text>
     {/each}
     {#each xTicks as t}
       <line x1={X(t.iso)} x2={X(t.iso)} y1={H - B} y2={H - B + 4} stroke="var(--ink-soft)" />
-      <text x={X(t.iso)} y={H - B + 18} text-anchor="middle" font-size="11" fill="var(--ink-soft)">{t.label}</text>
+      <text x={X(t.iso)} y={H - B + 18} text-anchor="middle" font-size="13" fill="var(--ink-soft)">{t.label}</text>
     {/each}
     <line x1={L} x2={W - R} y1={H - B} y2={H - B} stroke="var(--ink-soft)" />
     <path d={path} fill="none" stroke="var(--accent)" stroke-width="2.25" />

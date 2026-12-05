@@ -130,3 +130,38 @@ def test_sitemap_cuba():
     xml = "<url><loc>https://www.cigarworld.de/zigarren/kuba/regulares/h-upmann-magnum-54-01016_32884</loc></url>"
     e = parse_sitemap(xml)[0]
     assert e["variant_id"] == "01016_32884" and e["name"] == "h upmann magnum 54" and e["country"] == "kuba"
+
+
+def test_sampler_with_replacements():
+    from app.scraper.parser import parse_sampler
+    html = (FIXTURES / "sampler_robusto.html").read_text(encoding="utf-8")
+    url = "https://www.cigarworld.de/zigarren/sampler/cigarworld-format-sampler-robusto-90017285_61570"
+    assert url_kind(url) == "sampler"
+    s = parse_sampler(html, url)
+    assert s["name"] == "CIGARWORLD Format-Sampler Robusto"
+    assert s["price"] == 61.30 and s["size"] == 6 and s["format"] == "Robusto"
+    assert len(s["items"]) == 6
+    first = s["items"][0]
+    assert first["listed_name"] == "A.J. Fernandez Bellas Artes Maduro Robusto"
+    assert first["listed_url"].endswith("-90015088_37650")
+    assert first["listed_price"] == 14.30 and first["replacement_name"] is None
+    joya = s["items"][4]
+    assert joya["listed_name"] == "Joya de Nicaragua Joya Cabinetta Robusto"
+    assert joya["listed_price"] == 7.70
+    assert joya["replacement_name"] == "Joya de Nicaragua Clasico Original Robusto"
+    assert joya["replacement_price"] == 6.70
+    chaveta = s["items"][5]
+    assert chaveta["replacement_name"] == "Rosa Nicaragua Connecticut Robusto"
+    assert chaveta["listed_price"] == 6.90
+
+
+def test_sampler_names_only():
+    from app.scraper.parser import parse_sampler
+    html = (FIXTURES / "sampler_names_only.html").read_text(encoding="utf-8")
+    s = parse_sampler(html, "https://www.cigarworld.de/zigarren/sampler/rocky-patel-sampler-selection-deluxe-toro-tubo-5er-90012485_59641")
+    assert s["format"] == "toro"
+    assert [(i["listed_name"], i["quantity"], i["listed_url"]) for i in s["items"]] == [
+        ("Rocky Patel Vintage 1990", 1, None),
+        ("Rocky Patel Vintage 1999 Connecticut", 1, None),
+        ("Rocky Patel Sun Grown", 2, None),
+    ]

@@ -1,19 +1,22 @@
 """Geschäftslogik: Zigarren anlegen/aktualisieren, Katalog pflegen."""
+import datetime as dt
 import json
 import re
 import logging
 from datetime import datetime, timedelta
 
+from pydantic import BaseModel
 from sqlmodel import Session, delete, select
 
 from . import config
 from .aromas import aroma_fields, prop_fields
 from .db import engine
 from .models import (Brand, CatalogEntry, Cigar, HumidorItem, Meta, Review,
-                     Series, Snapshot)
+                     SamplerImport, Series, Snapshot)
 from .scraper import client
 from .scraper.parser import (ParsedProduct, ids_from_url, normalize_url, parse_product,
-                             parse_series_variants, parse_sitemap, url_kind)
+                             parse_sampler, parse_series_variants, parse_sitemap,
+                             url_kind)
 
 log = logging.getLogger("cigarumo")
 SERIES_ID_RE = re.compile(r"-(\d+)$")
@@ -116,6 +119,12 @@ async def resolve(url: str) -> dict:
         html = await client.fetch(url)
         series_id = SERIES_ID_RE.search(url).group(1)
         return {"kind": "series", "url": url, "variants": parse_series_variants(html, series_id)}
+    if kind == "sampler":
+        html = await client.fetch(url)
+        parsed = parse_sampler(html, url)
+        if not parsed["items"]:
+            raise ValueError("In der Beschreibung dieses Samplers sind keine Zigarren aufgelistet")
+        return {"kind": "sampler", "url": url, "sampler": resolve_sampler(parsed)}
     if kind == "variant":
         return {"kind": "variant", "url": url}
     raise ValueError("Bitte die Adresse einer Zigarre oder Serie von cigarworld.de einfügen")
@@ -256,7 +265,7 @@ def catalog_is_stale(days: int = 7) -> bool:
 UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "é": "e", "á": "a", "ñ": "n"})
 
 
-def search_catalog(q: str, limit: int = 25) -> list[dict]:
+def search_catalog(q: str, limit: int = 25, sampler_only: bool = False) -> list[dict]:
     tokens = [t for t in q.lower().translate(UMLAUTS).replace("-", " ").split() if t]
     if not tokens:
         return []
@@ -264,6 +273,8 @@ def search_catalog(q: str, limit: int = 25) -> list[dict]:
         stmt = select(CatalogEntry)
         for t in tokens:
             stmt = stmt.where(CatalogEntry.name.contains(t))
+        if sampler_only:
+            stmt = stmt.where(CatalogEntry.url.contains("/zigarren/sampler/"))
         rows = s.exec(stmt.limit(200)).all()
         known = set(s.exec(select(Cigar.cw_variant_id)).all())
     rows.sort(key=lambda r: (not r.name.startswith(tokens[0]), len(r.name)))
@@ -272,3 +283,103 @@ def search_catalog(q: str, limit: int = 25) -> list[dict]:
          "country": r.country.title() if r.country else None, "known": r.variant_id in known}
         for r in rows[:limit]
     ]
+
+
+# ---------------------------------------------------------------- Sampler
+
+def _tokens(text: str) -> list[str]:
+    text = text.lower().translate(UMLAUTS).replace(".", "")
+    return [t for t in re.split(r"[^a-z0-9]+", text) if t]
+
+
+def match_catalog(name: str, format_hint: str | None = None, limit: int = 5) -> list[dict]:
+    """Findet zu einem frei geschriebenen Namen die wahrscheinlichsten cigarworld-Formate."""
+    q = _tokens(name)
+    if not q:
+        return []
+    hint = _tokens(format_hint or "")
+    with Session(engine) as s:
+        rows = s.exec(select(CatalogEntry).where(CatalogEntry.name.contains(q[0]))).all()
+    scored = []
+    for r in rows:
+        if "/zigarren/sampler/" in r.url:
+            continue
+        words = r.name.split()
+        hits = sum(1 for t in q if t in words)
+        if hits < max(1, round(len(q) * 0.6)):
+            continue
+        score = hits / len(q) + 0.15 * sum(1 for t in hint if t in words) - 0.02 * max(0, len(words) - len(q))
+        scored.append((score, r))
+    scored.sort(key=lambda x: -x[0])
+    return [{"url": r.url, "name": r.name.title(), "score": round(sc, 2)} for sc, r in scored[:limit]]
+
+
+def _resolve_side(name: str | None, url: str | None, fmt: str | None) -> dict | None:
+    if not name and not url:
+        return None
+    candidates = match_catalog(name, fmt) if name and not url else []
+    chosen = url or (candidates[0]["url"] if candidates and candidates[0]["score"] >= 0.8 else None)
+    return {"name": name, "url": chosen, "candidates": candidates, "linked": bool(url)}
+
+
+def resolve_sampler(parsed: dict) -> dict:
+    with Session(engine) as s:
+        known = {c.cw_variant_id: c.id for c in s.exec(select(Cigar)).all() if c.cw_variant_id}
+    items = []
+    for it in parsed["items"]:
+        original = _resolve_side(it["listed_name"], it["listed_url"], parsed["format"])
+        replacement = _resolve_side(it["replacement_name"], None, parsed["format"])
+        for side in (original, replacement):
+            if side and side["url"]:
+                side["known_cigar_id"] = known.get(ids_from_url(side["url"])[1])
+        items.append({
+            **it,
+            "original": original,
+            "replacement": replacement,
+            "use": "replacement" if replacement else "original",
+        })
+    return {**parsed, "items": items}
+
+
+class SamplerItemIn(BaseModel):
+    url: str | None = None
+    name: str | None = None
+    quantity: int = 1
+    price: float | None = None
+
+
+async def import_sampler(name: str, url: str | None, price: float | None, items: list[SamplerItemIn]) -> list[dict]:
+    """Übernimmt die gewählten Zigarren in Sammlung und Humidor."""
+    results = []
+    label = f"Aus Sampler „{name}“ ({dt.date.today():%d.%m.%Y})"
+    for it in items:
+        if not it.url:
+            results.append({"name": it.name, "status": "übersprungen"})
+            continue
+        try:
+            u = normalize_url(it.url)
+            _, variant_id = ids_from_url(u)
+            with Session(engine) as s:
+                existing = s.exec(select(Cigar).where(Cigar.cw_variant_id == variant_id)).first()
+            cigar_id = existing.id if existing else await add_or_refresh(u)
+            with Session(engine) as s:
+                hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == cigar_id)).first() \
+                    or HumidorItem(cigar_id=cigar_id)
+                hum.quantity = (hum.quantity or 0) + max(1, it.quantity)
+                hum.purchase_date = hum.purchase_date or dt.date.today()
+                if hum.purchase_price is None and it.price is not None:
+                    hum.purchase_price = it.price
+                hum.note = f"{hum.note}\n{label}" if hum.note else label
+                s.add(hum)
+                s.commit()
+                cigar = s.get(Cigar, cigar_id)
+                results.append({"name": cigar.name, "cigar_id": cigar_id,
+                                "status": "vorhanden" if existing else "neu", "quantity": hum.quantity})
+        except Exception as e:  # einzelne Fehler sollen den Rest nicht stoppen
+            log.warning("Sampler-Zigarre %s fehlgeschlagen: %s", it.url, e)
+            results.append({"name": it.name or it.url, "status": "fehler", "error": str(e)})
+    with Session(engine) as s:
+        s.add(SamplerImport(name=name, url=url, price=price,
+                            items_json=json.dumps(results, ensure_ascii=False)))
+        s.commit()
+    return results

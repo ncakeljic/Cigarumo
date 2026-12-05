@@ -25,6 +25,7 @@
   }
 </script>
 
+<div class="page">
 <h1>Vergleich</h1>
 
 <div class="row picker">
@@ -72,6 +73,7 @@
 {:else}
   <p class="muted">Wähle oben bis zu vier Zigarren aus – oder markiere sie in der Sammlung.</p>
 {/if}
+</div>
 
 <style>
   .picker { margin-bottom: 16px; }

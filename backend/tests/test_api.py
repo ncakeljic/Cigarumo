@@ -68,3 +68,48 @@ def test_catalog_search(client):
 
 def test_bad_url(client):
     assert client.post("/api/cigars", json={"url": "https://example.com/x"}).status_code == 400
+
+
+def test_sampler_flow(client, monkeypatch):
+    sampler_html = (Path(__file__).parent / "fixtures" / "sampler_robusto.html").read_text(encoding="utf-8")
+    surl = "https://www.cigarworld.de/zigarren/sampler/cigarworld-format-sampler-robusto-90017285_61570"
+
+    async def fake_fetch(url, binary=False):
+        if binary:
+            return b"img"
+        if "/sampler/" in url:
+            return sampler_html
+        # jede Zigarrenseite liefert die Beispielseite, nur mit passender URL/ID
+        return FIXTURE
+
+    monkeypatch.setattr(services.client, "fetch", fake_fetch)
+    services.store_catalog([
+        {"variant_id": "90009257_99", "url": "https://www.cigarworld.de/zigarren/nicaragua/joya-de-nicaragua-clasico-original-robusto-90009257_99",
+         "name": "joya de nicaragua clasico original robusto", "country": "nicaragua", "lastmod": None},
+        {"variant_id": "90009257_98", "url": "https://www.cigarworld.de/zigarren/nicaragua/joya-de-nicaragua-clasico-original-toro-90009257_98",
+         "name": "joya de nicaragua clasico original toro", "country": "nicaragua", "lastmod": None},
+    ])
+    r = client.post("/api/resolve", json={"url": surl}).json()
+    assert r["kind"] == "sampler"
+    joya = r["sampler"]["items"][4]
+    assert joya["use"] == "replacement"
+    assert joya["replacement"]["url"].endswith("robusto-90009257_99")
+    assert joya["original"]["url"].endswith("90009257_36395")
+    # Rosa Nicaragua ist nicht im Katalog: kein Vorschlag
+    assert r["sampler"]["items"][5]["replacement"]["url"] is None
+
+    # Sampler direkt als Zigarre anlegen wird abgelehnt
+    assert client.post("/api/cigars", json={"url": surl}).status_code == 400
+
+    items = [
+        {"url": r["sampler"]["items"][0]["original"]["url"], "name": "AJF", "quantity": 1, "price": 14.3},
+        {"url": joya["replacement"]["url"], "name": "Joya Clasico", "quantity": 1, "price": 6.7},
+        {"url": None, "name": "Rosa Nicaragua", "quantity": 1},
+    ]
+    res = client.post("/api/sampler/import", json={"name": "Robusto Sampler", "url": surl, "price": 61.3, "items": items}).json()["results"]
+    assert [x["status"] for x in res] == ["neu", "neu", "übersprungen"]
+    # Nochmal: vorhandene Zigarre, Humidor zählt hoch
+    res2 = client.post("/api/sampler/import", json={"name": "Robusto Sampler", "items": items[:1]}).json()["results"]
+    assert res2[0]["status"] == "vorhanden" and res2[0]["quantity"] == 2
+    d = client.get(f"/api/cigars/{res2[0]['cigar_id']}").json()
+    assert d["humidor"]["purchase_price"] == 14.3 and "Robusto Sampler" in d["humidor"]["note"]

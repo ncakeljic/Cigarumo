@@ -12,7 +12,7 @@ from .aromas import (AROMA_KEYS, AROMA_LABELS, PROP_KEYS, PROP_LABELS,
                      aroma_fields, aroma_from_row, props_from_row)
 from .models import (Brand, Cigar, HumidorItem, Review, Series, SmokeSession,
                      Snapshot)
-from .scraper.parser import ParseError
+from .scraper.parser import ParseError, normalize_url, url_kind
 
 router = APIRouter(prefix="/api")
 SessionDep = Depends(db.get_session)
@@ -114,8 +114,8 @@ async def catalog_refresh():
 
 
 @router.get("/catalog/search")
-def catalog_search(q: str = ""):
-    return services.search_catalog(q)
+def catalog_search(q: str = "", kind: Optional[str] = None):
+    return services.search_catalog(q, sampler_only=kind == "sampler")
 
 
 # ---------------------------------------------------------------- Zigarren
@@ -134,6 +134,24 @@ async def resolve(body: UrlIn):
         raise HTTPException(404, "Seite bei cigarworld nicht gefunden")
 
 
+class SamplerImportIn(BaseModel):
+    name: str
+    url: Optional[str] = None
+    price: Optional[float] = None
+    items: list[services.SamplerItemIn]
+
+
+@router.post("/sampler/import")
+async def sampler_import(body: SamplerImportIn):
+    return {"results": await services.import_sampler(body.name, body.url, body.price, body.items)}
+
+
+@router.get("/sampler/match")
+def sampler_match(q: str, format: Optional[str] = None):
+    """Kandidaten für einen frei eingegebenen Zigarrennamen."""
+    return services.match_catalog(q, format)
+
+
 @router.get("/cigars")
 def list_cigars(s: Session = SessionDep):
     cigars = s.exec(select(Cigar).order_by(Cigar.name)).all()
@@ -143,6 +161,8 @@ def list_cigars(s: Session = SessionDep):
 @router.post("/cigars")
 async def add_cigar(body: UrlIn):
     try:
+        if url_kind(normalize_url(body.url)) == "sampler":
+            raise ValueError("Das ist ein Sampler – bitte über „Hinzufügen“ als Sampler importieren")
         cigar_id = await services.add_or_refresh(body.url)
     except ValueError as e:
         raise HTTPException(400, str(e))

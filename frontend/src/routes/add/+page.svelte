@@ -1,7 +1,9 @@
 <script>
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { api } from '$lib/api.js';
+  import SamplerImport from '$lib/SamplerImport.svelte';
 
   let q = $state('');
   let results = $state([]);
@@ -9,6 +11,8 @@
   let busy = $state(false);
   let error = $state('');
   let status = $state(null);
+  let sampler = $state(null);
+  const samplerMode = $derived(page.url.searchParams.has('sampler'));
   let timer;
 
   onMount(async () => {
@@ -20,13 +24,15 @@
   function onInput() {
     error = '';
     variants = null;
+    sampler = null;
     clearTimeout(timer);
     if (isUrl || q.trim().length < 2) {
       results = [];
       return;
     }
     timer = setTimeout(async () => {
-      results = await api.get(`/catalog/search?q=${encodeURIComponent(q)}`).catch(() => []);
+      const kind = samplerMode ? '&kind=sampler' : '';
+      results = await api.get(`/catalog/search?q=${encodeURIComponent(q)}${kind}`).catch(() => []);
     }, 200);
   }
 
@@ -37,6 +43,12 @@
       const res = await api.post('/resolve', { url });
       if (res.kind === 'series') {
         variants = res.variants;
+        busy = false;
+        return;
+      }
+      if (res.kind === 'sampler') {
+        sampler = res.sampler;
+        results = [];
         busy = false;
         return;
       }
@@ -60,13 +72,23 @@
   }
 </script>
 
-<h1>Zigarre hinzufügen</h1>
+<div class="page">
+<h1>{samplerMode ? 'Sampler hinzufügen' : 'Zigarre hinzufügen'}</h1>
 
+{#if sampler}
+  <SamplerImport {sampler} oncancel={() => (sampler = null)} />
+{:else}
 <div class="card grid">
+  {#if samplerMode}
+    <p class="muted small">
+      Alle Zigarren aus dem Sampler kommen in Deine Sammlung und in den Humidor. Ausgetauschte Zigarren,
+      die in der Beschreibung genannt sind, werden erkannt.
+    </p>
+  {/if}
   <label>
-    Name suchen oder cigarworld-Link einfügen
+    {samplerMode ? 'Sampler suchen oder Link einfügen' : 'Name suchen oder cigarworld-Link einfügen (auch Sampler)'}
     <!-- svelte-ignore a11y_autofocus -->
-    <input bind:value={q} oninput={onInput} placeholder="z. B. edge maduro toro" autofocus />
+    <input bind:value={q} oninput={onInput} placeholder={samplerMode ? 'z. B. format sampler robusto' : 'z. B. edge maduro toro'} autofocus />
   </label>
 
   {#if isUrl}
@@ -90,7 +112,7 @@
       {#each results as r (r.variant_id)}
         <button class="ghost result" disabled={busy} onclick={() => add(r.url)}>
           <span>{r.name}</span>
-          <span class="muted small">{r.country}{r.known ? ' · schon in der Sammlung' : ''}</span>
+          <span class="muted small">{r.country === 'Sampler' ? 'Sampler' : r.country}{r.known ? ' · schon in der Sammlung' : ''}</span>
         </button>
       {/each}
     </div>
@@ -98,6 +120,8 @@
     <p class="muted small">Keine Treffer. Tipp: Du kannst auch direkt den Link von cigarworld.de einfügen.</p>
   {/if}
 </div>
+
+{/if}
 
 <p class="muted small catalog">
   {#if status?.entries}
@@ -107,6 +131,7 @@
   {/if}
   <button class="ghost" disabled={busy} onclick={refreshCatalog}>Jetzt aktualisieren</button>
 </p>
+</div>
 
 <style>
   .results { display: grid; gap: 6px; }

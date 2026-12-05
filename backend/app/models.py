@@ -155,3 +155,13 @@ class CatalogEntry(SQLModel, table=True):
 class Meta(SQLModel, table=True):
     key: str = Field(primary_key=True)
     value: str
+
+
+class SamplerImport(SQLModel, table=True):
+    """Protokoll importierter Sampler (was drin war, was übernommen wurde)."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    url: Optional[str] = None
+    price: Optional[float] = None
+    imported_at: dt.datetime = Field(default_factory=now)
+    items_json: Optional[str] = None

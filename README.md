@@ -90,6 +90,13 @@ Dann http://localhost:5173 öffnen – `/api` wird an das Backend auf Port 8000 
 | montags 04:10 | Suchindex aus der cigarworld-Sitemap aktualisieren |
 | montags 04:40 | Preise und Daten aller mit cigarworld verknüpften Zigarren abrufen (Preisverlauf) |
 
+## Sampler
+
+„+ Sampler“ auf der Startseite (oder einfach einen Sampler-Link bei „Hinzufügen“ einfügen) liest die
+Zigarren aus der Sampler-Beschreibung. Ersatz-Zigarren, die dort in Klammern genannt sind
+(„Aktuelle … 6,70 €“), sind vorausgewählt; pro Position lässt sich auf das Original umschalten.
+Alle übernommenen Zigarren landen in der Sammlung und im Humidor (Stückzahl wird hochgezählt).
+
 ## Excel-Import
 
 Beim ersten Start übernimmt der Pi einmalig die Werte aus `backend/app/seed/excel_seed.json`
