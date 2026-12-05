@@ -1,0 +1,12 @@
+services:
+  cigarumo:
+    build: .
+    image: cigarumo:latest
+    container_name: cigarumo
+    restart: unless-stopped
+    ports:
+      - "80:8000"            # im Browser: http://cigarumo.local
+    volumes:
+      - ../cigarumo-data:/data   # Datenbank, Bilder, Backups – bleibt bei Updates erhalten
+    environment:
+      - TZ=Europe/Berlin

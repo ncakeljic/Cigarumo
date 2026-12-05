@@ -1,0 +1,126 @@
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from app.scraper.parser import (ids_from_url, normalize_url, parse_product,
+                                parse_sitemap, smoke_minutes_from_texts,
+                                url_kind)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+URL = "https://www.cigarworld.de/zigarren/honduras/rocky-patel-the-edge-maduro-toro-90009612_21468"
+
+
+@pytest.fixture(scope="module")
+def product():
+    html = (FIXTURES / "edge_maduro_toro.html").read_text(encoding="utf-8")
+    return parse_product(html, URL)
+
+
+def test_identity(product):
+    assert product.name == "Rocky Patel The Edge Maduro Toro"
+    assert product.brand == "Rocky Patel"
+    assert product.series == "The Edge Maduro"
+    assert product.format_name == "Toro"
+    assert product.country == "Honduras"
+    assert product.variant_id == "90009612_21468"
+    assert product.series_cw_id == "90009612"
+    assert product.brand_path == "/rocky-patel"
+
+
+def test_facts(product):
+    assert product.sku == "90009613"
+    assert product.since == date(2011, 1, 11)
+    assert product.manufacture == "TAM"
+    assert product.length_cm == 15.24
+    assert product.length_in == 6
+    assert product.ring_gauge == 52
+    assert product.diameter_cm == 2.06
+    assert product.wrapper_country == "Costa Rica"
+    assert product.wrapper_variety == "Corojo"
+    assert product.wrapper_property == "Maduro"
+    assert product.binder_country == "Nicaragua"
+    assert product.filler_country == "Honduras, Nicaragua"
+    assert product.boxpressed is False
+    assert product.flavored is False
+
+
+def test_prices(product):
+    assert product.price_single == 8.80
+    assert product.price_box == 170.72
+    assert product.box_size == 20
+    assert product.available is True
+    assert product.rating_value == 6
+    assert product.rating_count == 49
+    assert product.image_url.endswith("9406_21468_16199.jpg")
+
+
+def test_aromas(product):
+    # 442254365234 in der Reihenfolge Holz, Pfeffer, Gras, Frucht, Creme, Süß,
+    # Nuss, Schoko, Kaffee, Toast, Leder, Erde
+    assert product.aromas == {
+        "holz": 4, "pfeffer": 4, "gras": 2, "frucht": 2, "creme": 5, "suess": 4,
+        "nuss": 3, "schoko": 6, "kaffee": 5, "toast": 2, "leder": 3, "erde": 4,
+    }
+    assert product.aroma_count == 49
+    assert product.props["staerke"] == 5
+    assert product.props["aromaintensitaet"] == 6
+
+
+def test_reviews(product):
+    assert len(product.reviews) == 2
+    r = product.reviews[0]
+    assert r.cw_review_id == "183662"
+    assert r.author == "Don Alejandro"
+    assert r.date == date(2014, 7, 27)
+    assert (r.price_value, r.quality, r.strength) == (6, 6, 5)
+    assert r.aromas["holz"] == 1 and r.aromas["erde"] == 3
+    assert "Cremigkeit" in r.text and "Profilbild" not in r.text
+    assert product.smoke_minutes_estimate == 70
+
+
+def test_missing_aroma():
+    html = (FIXTURES / "edge_maduro_toro.html").read_text(encoding="utf-8")
+    html = html.replace('data-content="442254365234"', 'data-content=""')
+    p = parse_product(html, URL)
+    assert p.aromas is None and p.aroma_count is None
+
+
+def test_urls():
+    assert normalize_url("https://www.cigarworld.de/en/zigarren/x/y-1_2?foo=1") == \
+        "https://www.cigarworld.de/zigarren/x/y-1_2"
+    assert url_kind(URL) == "variant"
+    assert url_kind("https://www.cigarworld.de/zigarren/honduras/rocky-patel-the-edge-maduro-90009612") == "series"
+    assert ids_from_url(URL) == ("90009612", "90009612_21468")
+    with pytest.raises(ValueError):
+        normalize_url("https://example.com/zigarren/a-1_2")
+
+
+def test_sitemap():
+    xml = """<urlset>
+    <url><loc>https://www.cigarworld.de/zigarren/honduras/rocky-patel-the-edge-maduro-toro-90009612_21468</loc><lastmod>2026-11-30</lastmod></url>
+    <url><loc>https://www.cigarworld.de/zigarren/honduras/rocky-patel-the-edge-maduro-90009612</loc></url>
+    <url><loc>https://www.cigarworld.de/pfeifen/foo-1_2</loc></url>
+    </urlset>"""
+    entries = parse_sitemap(xml)
+    assert entries == [{
+        "variant_id": "90009612_21468",
+        "url": "https://www.cigarworld.de/zigarren/honduras/rocky-patel-the-edge-maduro-toro-90009612_21468",
+        "name": "rocky patel the edge maduro toro", "country": "honduras", "lastmod": "2026-11-30",
+    }]
+
+
+def test_smoke_minutes():
+    assert smoke_minutes_from_texts(["Rauchdauer: ca. 90 Min.", "Rauchdauer 1,5 h", "Rauchzeit 60min"]) == 90
+    assert smoke_minutes_from_texts(["kein Hinweis"]) is None
+
+
+def test_series_variants():
+    from app.scraper.parser import parse_series_variants
+    html = """<a href="/zigarren/honduras/rp-edge-maduro-robusto-90009612_21467">Robusto</a>
+    <a href="/zigarren/honduras/rp-edge-maduro-robusto-90009612_21467">Robusto 5 Bewertungen</a>
+    <a href="/zigarren/honduras/rp-edge-maduro-toro-90009612_21468"></a>
+    <a href="/zigarren/honduras/rp-edge-maduro-toro-90009612_21468">Toro</a>
+    <a href="/zigarren/nicaragua/other-1234_5">Fremd</a>"""
+    v = parse_series_variants(html, "90009612")
+    assert [x["name"] for x in v] == ["Robusto", "Toro"]

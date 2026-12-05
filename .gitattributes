@@ -1,0 +1,5 @@
+# Linux-Zeilenenden für alles, was auf dem Pi läuft; Windows-Skripte behalten CRLF
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary

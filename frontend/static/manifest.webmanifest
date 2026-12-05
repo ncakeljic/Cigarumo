@@ -1,0 +1,9 @@
+{
+  "name": "Cigarumo",
+  "short_name": "Cigarumo",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f1e7",
+  "theme_color": "#3b2a1f",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

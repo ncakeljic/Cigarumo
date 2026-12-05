@@ -1,0 +1,292 @@
+"""REST-API unter /api."""
+import datetime as dt
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlmodel import Session, delete as sa_delete, func, select
+
+from . import db, services
+from .aromas import (AROMA_KEYS, AROMA_LABELS, PROP_KEYS, PROP_LABELS,
+                     aroma_fields, aroma_from_row, props_from_row)
+from .models import (Brand, Cigar, HumidorItem, Review, Series, SmokeSession,
+                     Snapshot)
+from .scraper.parser import ParseError
+
+router = APIRouter(prefix="/api")
+SessionDep = Depends(db.get_session)
+
+
+# ---------------------------------------------------------------- Hilfen
+
+def _latest_snapshot(s: Session, cigar_id: int) -> Optional[Snapshot]:
+    return s.exec(
+        select(Snapshot).where(Snapshot.cigar_id == cigar_id)
+        .order_by(Snapshot.fetched_at.desc(), Snapshot.id.desc())
+    ).first()
+
+
+def _snapshot_dict(snap: Optional[Snapshot]) -> Optional[dict]:
+    if not snap:
+        return None
+    return {
+        "fetched_at": snap.fetched_at, "source": snap.source,
+        "price_single": snap.price_single, "price_box": snap.price_box,
+        "box_size": snap.box_size, "available": snap.available,
+        "aroma_count": snap.aroma_count, "rating_value": snap.rating_value,
+        "rating_count": snap.rating_count, "smoke_minutes_estimate": snap.smoke_minutes_estimate,
+        "aromas": aroma_from_row(snap), "props": props_from_row(snap),
+    }
+
+
+def _session_dict(x: SmokeSession) -> dict:
+    d = x.model_dump(exclude={f"aroma_{k}" for k in AROMA_KEYS})
+    d["aromas"] = aroma_from_row(x)
+    return d
+
+
+def _cigar_summary(s: Session, c: Cigar) -> dict:
+    series = s.get(Series, c.series_id)
+    brand = s.get(Brand, series.brand_id) if series else None
+    snap = _latest_snapshot(s, c.id)
+    stats = s.exec(
+        select(func.count(SmokeSession.id), func.avg(SmokeSession.overall), func.max(SmokeSession.date))
+        .where(SmokeSession.cigar_id == c.id)
+    ).one()
+    hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == c.id)).first()
+    return {
+        "id": c.id, "name": c.name, "brand": brand.name if brand else None,
+        "series": series.name if series else None, "format": c.format_name,
+        "country": c.country, "ring_gauge": c.ring_gauge, "length_cm": c.length_cm,
+        "image": f"/images/{c.image_file}" if c.image_file else None,
+        "price": snap.price_single if snap else None,
+        "available": snap.available if snap else None,
+        "aromas": aroma_from_row(snap) if snap else None,
+        "strength": snap.prop_staerke if snap else None,
+        "sessions": stats[0], "my_rating": round(stats[1], 1) if stats[1] else None,
+        "last_smoked": stats[2], "stock": hum.quantity if hum else 0,
+        "wish": hum.wish if hum else False, "delisted": c.delisted,
+    }
+
+
+# ---------------------------------------------------------------- Allgemein
+
+@router.get("/health")
+def health():
+    return {"ok": True}
+
+
+@router.get("/meta")
+def meta():
+    return {
+        "aromas": [{"key": k, "label": AROMA_LABELS[k]} for k in AROMA_KEYS],
+        "props": [{"key": k, "label": PROP_LABELS[k]} for k in PROP_KEYS],
+        "scale_max": 8,
+    }
+
+
+# ---------------------------------------------------------------- Katalog
+
+@router.get("/catalog/status")
+def catalog_status():
+    return services.catalog_status()
+
+
+@router.post("/catalog/refresh")
+async def catalog_refresh():
+    try:
+        return {"entries": await services.refresh_catalog()}
+    except Exception as e:
+        raise HTTPException(502, f"Katalog konnte nicht geladen werden: {e}")
+
+
+@router.get("/catalog/search")
+def catalog_search(q: str = ""):
+    return services.search_catalog(q)
+
+
+# ---------------------------------------------------------------- Zigarren
+
+class UrlIn(BaseModel):
+    url: str
+
+
+@router.post("/resolve")
+async def resolve(body: UrlIn):
+    try:
+        return await services.resolve(body.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, "Seite bei cigarworld nicht gefunden")
+
+
+@router.get("/cigars")
+def list_cigars(s: Session = SessionDep):
+    cigars = s.exec(select(Cigar).order_by(Cigar.name)).all()
+    return [_cigar_summary(s, c) for c in cigars]
+
+
+@router.post("/cigars")
+async def add_cigar(body: UrlIn):
+    try:
+        cigar_id = await services.add_or_refresh(body.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, "Seite bei cigarworld nicht gefunden")
+    except ParseError as e:
+        raise HTTPException(502, f"Seite konnte nicht gelesen werden: {e}")
+    return {"id": cigar_id}
+
+
+@router.get("/cigars/{cigar_id}")
+def get_cigar(cigar_id: int, s: Session = SessionDep):
+    c = s.get(Cigar, cigar_id)
+    if not c:
+        raise HTTPException(404, "Zigarre nicht gefunden")
+    snaps = s.exec(
+        select(Snapshot).where(Snapshot.cigar_id == c.id).order_by(Snapshot.fetched_at)
+    ).all()
+    reviews = s.exec(
+        select(Review).where(Review.cigar_id == c.id).order_by(Review.date.desc())
+    ).all()
+    sessions = s.exec(
+        select(SmokeSession).where(SmokeSession.cigar_id == c.id)
+        .order_by(SmokeSession.date.desc(), SmokeSession.id.desc())
+    ).all()
+    hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == c.id)).first()
+    data = _cigar_summary(s, c)
+    data.update({
+        "cigar": c.model_dump(exclude={"facts_json"}),
+        "snapshot": _snapshot_dict(snaps[-1] if snaps else None),
+        "price_history": [
+            {"date": x.fetched_at.date(), "price": x.price_single} for x in snaps if x.price_single
+        ],
+        "reviews": [
+            {**r.model_dump(exclude={f"aroma_{k}" for k in AROMA_KEYS}), "aromas": aroma_from_row(r)}
+            for r in reviews
+        ],
+        "smoke_sessions": [_session_dict(x) for x in sessions],
+        "humidor": hum.model_dump() if hum else None,
+    })
+    return data
+
+
+@router.post("/cigars/{cigar_id}/refresh")
+async def refresh_cigar(cigar_id: int):
+    try:
+        await services.refresh_cigar(cigar_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except FileNotFoundError:
+        raise HTTPException(410, "Zigarre ist bei cigarworld nicht mehr gelistet")
+    return {"ok": True}
+
+
+@router.delete("/cigars/{cigar_id}")
+def delete_cigar(cigar_id: int, s: Session = SessionDep):
+    c = s.get(Cigar, cigar_id)
+    if not c:
+        raise HTTPException(404, "Zigarre nicht gefunden")
+    for model in (Snapshot, Review, SmokeSession, HumidorItem):
+        s.exec(sa_delete(model).where(model.cigar_id == cigar_id))
+    s.exec(sa_delete(Cigar).where(Cigar.id == cigar_id))
+    s.commit()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Sessions
+
+class SessionIn(BaseModel):
+    date: dt.date = Field(default_factory=dt.date.today)
+    duration_min: Optional[int] = None
+    overall: Optional[int] = None
+    strength: Optional[int] = None
+    burn: Optional[int] = None
+    draw: Optional[int] = None
+    drink: Optional[str] = None
+    occasion: Optional[str] = None
+    notes: Optional[str] = None
+    aromas: Optional[dict[str, int]] = None
+
+
+def _apply_session(x: SmokeSession, body: SessionIn) -> None:
+    for k, v in body.model_dump(exclude={"aromas"}).items():
+        setattr(x, k, v)
+    for k, v in aroma_fields(body.aromas).items():
+        setattr(x, k, v)
+
+
+@router.post("/cigars/{cigar_id}/sessions")
+def add_session(cigar_id: int, body: SessionIn, s: Session = SessionDep):
+    if not s.get(Cigar, cigar_id):
+        raise HTTPException(404, "Zigarre nicht gefunden")
+    x = SmokeSession(cigar_id=cigar_id)
+    _apply_session(x, body)
+    s.add(x)
+    s.commit()
+    s.refresh(x)
+    return _session_dict(x)
+
+
+@router.put("/sessions/{session_id}")
+def update_session(session_id: int, body: SessionIn, s: Session = SessionDep):
+    x = s.get(SmokeSession, session_id)
+    if not x:
+        raise HTTPException(404, "Session nicht gefunden")
+    _apply_session(x, body)
+    s.add(x)
+    s.commit()
+    s.refresh(x)
+    return _session_dict(x)
+
+
+@router.delete("/sessions/{session_id}")
+def delete_session(session_id: int, s: Session = SessionDep):
+    x = s.get(SmokeSession, session_id)
+    if not x:
+        raise HTTPException(404, "Session nicht gefunden")
+    s.delete(x)
+    s.commit()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Humidor
+
+class HumidorIn(BaseModel):
+    quantity: int = 0
+    wish: bool = False
+    purchase_price: Optional[float] = None
+    purchase_date: Optional[dt.date] = None
+    shop: Optional[str] = None
+    note: Optional[str] = None
+
+
+@router.put("/cigars/{cigar_id}/humidor")
+def set_humidor(cigar_id: int, body: HumidorIn, s: Session = SessionDep):
+    if not s.get(Cigar, cigar_id):
+        raise HTTPException(404, "Zigarre nicht gefunden")
+    hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == cigar_id)).first()
+    hum = hum or HumidorItem(cigar_id=cigar_id)
+    for k, v in body.model_dump().items():
+        setattr(hum, k, v)
+    s.add(hum)
+    s.commit()
+    s.refresh(hum)
+    return hum.model_dump()
+
+
+# ---------------------------------------------------------------- Backup
+
+@router.post("/backup")
+def make_backup():
+    return {"file": db.backup_now()}
+
+
+@router.get("/backup/latest")
+def download_backup():
+    name = db.backup_now()
+    from .config import BACKUP_DIR
+    return FileResponse(BACKUP_DIR / name, filename=name, media_type="application/octet-stream")
