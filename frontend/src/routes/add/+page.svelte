@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { api } from '$lib/api.js';
+  import { api, CW } from '$lib/api.js';
   import SamplerImport from '$lib/SamplerImport.svelte';
 
   let q = $state('');
@@ -40,7 +40,7 @@
     busy = true;
     error = '';
     try {
-      const res = await api.post('/resolve', { url });
+      const res = await api.post('/resolve', { url }, CW('Lese Seite von cigarworld …'));
       if (res.kind === 'series') {
         variants = res.variants;
         busy = false;
@@ -52,7 +52,7 @@
         busy = false;
         return;
       }
-      const { id } = await api.post('/cigars', { url: res.url });
+      const { id } = await api.post('/cigars', { url: res.url }, CW('Lade Zigarre, Bild und Aromen von cigarworld …'));
       goto(`/cigar/${id}`);
     } catch (e) {
       error = e.message;
@@ -63,7 +63,7 @@
   async function refreshCatalog() {
     busy = true;
     try {
-      await api.post('/catalog/refresh');
+      await api.post('/catalog/refresh', {}, CW('Lade Suchindex von cigarworld …'));
       status = await api.get('/catalog/status');
     } catch (e) {
       error = e.message;

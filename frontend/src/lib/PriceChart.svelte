@@ -95,6 +95,6 @@
 <style>
   .summary { display: flex; gap: 10px; align-items: baseline; margin: 0 0 6px; }
   .summary strong { font-size: 1.3rem; }
-  .up { color: #a12a1a; }
+  .up { color: var(--bad); }
   .down { color: var(--ok); }
 </style>

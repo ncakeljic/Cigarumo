@@ -6,4 +6,4 @@ frontend/.svelte-kit
 **/.pytest_cache
 .venv
 data
-*.ps1
+*.zip

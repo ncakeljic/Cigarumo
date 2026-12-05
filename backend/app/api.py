@@ -10,8 +10,8 @@ from sqlmodel import Session, delete as sa_delete, func, select
 from . import db, services
 from .aromas import (AROMA_KEYS, AROMA_LABELS, PROP_KEYS, PROP_LABELS,
                      aroma_fields, aroma_from_row, props_from_row)
-from .models import (Brand, Cigar, HumidorItem, Review, Series, SmokeSession,
-                     Snapshot)
+from .models import (Brand, Cigar, GameRound, HumidorItem, Review, Series,
+                     SmokeSession, Snapshot)
 from .scraper.parser import ParseError, normalize_url, url_kind
 
 router = APIRouter(prefix="/api")
@@ -78,6 +78,9 @@ def _cigar_summary(s: Session, c: Cigar) -> dict:
         "last_smoked": stats[2], "stock": hum.quantity if hum else 0,
         "wish": hum.wish if hum else False, "delisted": c.delisted,
         "linked": bool(c.cw_url),
+        "wrapper": c.wrapper_property, "wrapper_country": c.wrapper_country,
+        "purchase_price": hum.purchase_price if hum else None,
+        "aroma_source": snap.source if snap else None,
         "pending": bool(c.cw_url) and (snap is None or snap.source != "cigarworld"),
     }
 
@@ -235,7 +238,7 @@ def delete_cigar(cigar_id: int, s: Session = SessionDep):
     c = s.get(Cigar, cigar_id)
     if not c:
         raise HTTPException(404, "Zigarre nicht gefunden")
-    for model in (Snapshot, Review, SmokeSession, HumidorItem):
+    for model in (Snapshot, Review, SmokeSession, HumidorItem, GameRound):
         s.exec(sa_delete(model).where(model.cigar_id == cigar_id))
     s.exec(sa_delete(Cigar).where(Cigar.id == cigar_id))
     s.commit()
@@ -255,10 +258,11 @@ class SessionIn(BaseModel):
     occasion: Optional[str] = None
     notes: Optional[str] = None
     aromas: Optional[dict[str, int]] = None
+    take_from_humidor: bool = False  # beim Anlegen 1 Stück aus dem Humidor nehmen
 
 
 def _apply_session(x: SmokeSession, body: SessionIn) -> None:
-    for k, v in body.model_dump(exclude={"aromas"}).items():
+    for k, v in body.model_dump(exclude={"aromas", "take_from_humidor"}).items():
         setattr(x, k, v)
     for k, v in aroma_fields(body.aromas).items():
         setattr(x, k, v)
@@ -271,6 +275,11 @@ def add_session(cigar_id: int, body: SessionIn, s: Session = SessionDep):
     x = SmokeSession(cigar_id=cigar_id)
     _apply_session(x, body)
     s.add(x)
+    if body.take_from_humidor:
+        hum = s.exec(select(HumidorItem).where(HumidorItem.cigar_id == cigar_id)).first()
+        if hum and hum.quantity > 0:
+            hum.quantity -= 1
+            s.add(hum)
     s.commit()
     s.refresh(x)
     return _session_dict(x)

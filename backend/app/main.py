@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import config, db, services
 from .api import router
+from .api_extra import router as extra_router
 from .importer import import_excel_seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -21,6 +22,7 @@ async def _catalog_job():
         await services.refresh_catalog()
     except Exception as e:
         log.warning("Katalog-Abgleich fehlgeschlagen: %s", e)
+        services.remember_error(f"Katalog: {e}")
 
 
 async def _startup_tasks():
@@ -54,6 +56,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Cigarumo", lifespan=lifespan)
 app.include_router(router)
+app.include_router(extra_router)
 app.mount("/images", StaticFiles(directory=config.IMAGE_DIR), name="images")
 
 # Gebaute SvelteKit-Oberfläche ausliefern (Single-Page-App mit Fallback auf index.html)

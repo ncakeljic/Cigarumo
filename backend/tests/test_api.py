@@ -113,3 +113,55 @@ def test_sampler_flow(client, monkeypatch):
     assert res2[0]["status"] == "vorhanden" and res2[0]["quantity"] == 2
     d = client.get(f"/api/cigars/{res2[0]['cigar_id']}").json()
     assert d["humidor"]["purchase_price"] == 14.3 and "Robusto Sampler" in d["humidor"]["note"]
+
+
+def _add_two(client):
+    a = client.post("/api/cigars", json={"url": URL}).json()["id"]
+    html2 = FIXTURE.replace('data-content="442254365234"', 'data-content="442254365244"', 1)
+    async def fake(url, binary=False):
+        return b"x" if binary else html2
+    services.client.fetch = fake
+    b = client.post("/api/cigars", json={"url": URL.replace("21468", "21467")}).json()["id"]
+    return a, b
+
+
+def test_similar_game_settings_status_backup(client):
+    a, b = _add_two(client)
+    sim = client.get(f"/api/cigars/{a}/similar").json()
+    assert any(x["id"] == b and x["similarity"] >= 95 for x in sim)
+    assert all(x["id"] != a for x in sim)
+
+    # Bewertung zieht 1 Stück ab
+    client.put(f"/api/cigars/{a}/humidor", json={"quantity": 2})
+    client.post(f"/api/cigars/{a}/sessions", json={"overall": 7, "take_from_humidor": True})
+    assert client.get(f"/api/cigars/{a}").json()["humidor"]["quantity"] == 1
+    client.post(f"/api/cigars/{a}/sessions", json={"overall": 7})
+    assert client.get(f"/api/cigars/{a}").json()["humidor"]["quantity"] == 1
+
+    # Spiel
+    cands = client.get("/api/game/candidates").json()
+    assert {c["id"] for c in cands} >= {a, b} and "aromas" not in cands[0]
+    truth_guess = {"holz": 4, "pfeffer": 4, "gras": 2, "frucht": 2, "creme": 5, "suess": 4,
+                   "nuss": 3, "schoko": 6, "kaffee": 5, "toast": 2, "leder": 3, "erde": 4}
+    r = client.post(f"/api/game/{a}/guess", json={"aromas": truth_guess}).json()
+    assert r["score"] == 100 and len(r["hits"]) == 12
+    r2 = client.post(f"/api/game/{a}/guess", json={"aromas": {k: 0 for k in truth_guess}}).json()
+    assert r2["score"] < 30 and r2["previous_best"] == 100
+    st = client.get("/api/game/stats").json()
+    assert st["rounds"] == 2 and st["best"] == 100 and st["per_aroma"]["schoko"] == -3.0
+
+    # Einstellungen
+    assert client.get("/api/settings").json()["theme"] == "system"
+    assert client.put("/api/settings", json={"theme": "dark", "foo": 1}).json()["theme"] == "dark"
+
+    # Status und Komplett-Backup
+    status = client.get("/api/status").json()
+    assert status["counts"]["cigars"] >= 2 and status["counts"]["game_rounds"] == 2
+    resp = client.get("/api/backup/full")
+    assert resp.status_code == 200
+    import io, zipfile
+    z = zipfile.ZipFile(io.BytesIO(resp.content))
+    names = z.namelist()
+    assert "data/cigarumo.db" in names and "STAND.md" in names
+    assert any(n.startswith("source/backend/app/") for n in names)
+    assert not any("node_modules" in n or n.startswith("source/.git/") for n in names)

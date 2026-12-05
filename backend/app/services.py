@@ -176,7 +176,12 @@ async def refresh_all() -> int:
             done += 1
         except Exception as e:
             log.warning("Abgleich für Zigarre %s fehlgeschlagen: %s", cid, e)
+            remember_error(f"Abgleich Zigarre {cid}: {e}")
     log.info("Wöchentlicher Abgleich: %s Zigarren aktualisiert", done)
+    with Session(engine) as s:
+        _meta_set(s, "prices_last_run", datetime.now().isoformat(timespec="seconds"))
+        _meta_set(s, "prices_last_result", f"{done} von {len(ids)} aktualisiert")
+        s.commit()
     return done
 
 
@@ -218,6 +223,13 @@ async def link_cigar(cigar_id: int, url: str) -> None:
 
 
 # ---------------------------------------------------------------- Katalog
+
+def remember_error(text: str) -> None:
+    """Letzten Fehler für die Statusanzeige merken."""
+    with Session(engine) as s:
+        _meta_set(s, "last_error", f"{datetime.now():%d.%m.%Y %H:%M} – {text}"[:500])
+        s.commit()
+
 
 def _meta_get(s: Session, key: str) -> str | None:
     m = s.get(Meta, key)

@@ -5,6 +5,12 @@ und holt Fakten, Preise und Aromaprofile automatisch von cigarworld.de.
 
 Im Browser: **http://cigarumo.local** – auf dem iPhone in Safari „Teilen › Zum Home-Bildschirm“.
 
+## Für die Weiterentwicklung
+
+Die vollständige Beschreibung von Funktion und Architektur steht in **`docs/PROJECT.md`**
+(Hinweise für KI-Assistenten: `AGENTS.md`). In der App unter *Einstellungen › Backup* gibt es ein
+Komplett-Backup als ZIP: Datenbank, Bilder, Quellcode und diese Beschreibung.
+
 ## Aufbau
 
 ```

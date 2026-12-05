@@ -2,7 +2,7 @@
   // Steckbrief einer Zigarre – als eigene Seite oder als Seitenleiste neben der Sammlung.
   // onclose: zeigt einen Schließen-Knopf (Seitenleiste); onchange: Sammlung neu laden nach Änderungen
   import { goto } from '$app/navigation';
-  import { api, euro, AROMAS } from './api.js';
+  import { api, euro, AROMAS, CW } from './api.js';
   import AromaRose from './AromaRose.svelte';
   import PropBars from './PropBars.svelte';
   import SessionForm from './SessionForm.svelte';
@@ -19,10 +19,13 @@
   let hum = $state({ quantity: 0, wish: false, purchase_price: null, note: null });
   let showAllReviews = $state(false);
   let linkUrl = $state('');
+  let similar = $state([]);
+  let others = $state([]);
 
   async function load() {
     try {
       d = await api.get(`/cigars/${id}`);
+      api.get(`/cigars/${id}/similar`).then((x) => (similar = x)).catch(() => (similar = []));
       hum = d.humidor ?? { quantity: 0, wish: false, purchase_price: null, note: null };
     } catch (e) {
       error = e.message;
@@ -69,7 +72,7 @@
   async function refresh() {
     busy = true;
     try {
-      await api.post(`/cigars/${d.id}/refresh`);
+      await api.post(`/cigars/${d.id}/refresh`, {}, CW('Aktualisiere von cigarworld …'));
       await reload();
     } catch (e) {
       error = e.message;
@@ -81,7 +84,7 @@
     busy = true;
     error = '';
     try {
-      await api.post(`/cigars/${d.id}/link`, { url: linkUrl });
+      await api.post(`/cigars/${d.id}/link`, { url: linkUrl }, CW('Verknüpfe mit cigarworld …'));
       linkUrl = '';
       await reload();
     } catch (e) {
@@ -149,6 +152,11 @@
           <a class="btn ghost" href={d.cigar.cw_url} target="_blank" rel="noreferrer">Bei cigarworld</a>
           <button class="ghost" disabled={busy} onclick={refresh}>{busy ? 'Aktualisiere …' : 'Daten aktualisieren'}</button>
         {/if}
+        <select class="cmp" onchange={(e) => { if (e.currentTarget.value) goto(`/compare?ids=${d.id},${e.currentTarget.value}`); }}
+          onfocus={() => { if (!others.length) api.get('/cigars').then((x) => (others = x.filter((c) => c.id !== d.id))); }}>
+          <option value="">Vergleichen mit …</option>
+          {#each others as o}<option value={o.id}>{o.name}</option>{/each}
+        </select>
         <button class="ghost" onclick={remove}>Löschen</button>
       </div>
       {#if !d.linked}
@@ -195,6 +203,21 @@
     </div>
   </div>
 
+  {#if similar.length}
+    <section class="card">
+      <h2>Ähnliche Zigarren in Deiner Sammlung</h2>
+      <div class="similar">
+        {#each similar as x (x.id)}
+          <a class="sim" href={onclose ? `/?c=${x.id}` : `/cigar/${x.id}`} data-sveltekit-noscroll>
+            <AromaRose profiles={[{ values: x.aromas }]} size={84} labels={false} />
+            <span class="simname">{x.name}</span>
+            <span class="muted small">{x.similarity} % ähnlich · {x.shared.map((k) => AROMAS.find((a) => a.key === k).label).join(', ')}</span>
+          </a>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
   <section class="card">
     <h2>Preisverlauf</h2>
     <PriceChart points={d.price_history} />
@@ -206,7 +229,7 @@
       {#if !showForm}<button onclick={() => { editing = null; showForm = true; }}>+ Geraucht</button>{/if}
     </div>
     {#if showForm}
-      <SessionForm session={editing} community={d.snapshot?.aromas} onsave={saveSession} oncancel={() => { showForm = false; editing = null; }} />
+      <SessionForm session={editing} community={d.snapshot?.aromas} stock={hum.quantity} onsave={saveSession} oncancel={() => { showForm = false; editing = null; }} />
     {/if}
     {#each d.smoke_sessions as s (s.id)}
       <div class="session">
@@ -253,10 +276,15 @@
 {/if}
 
 <style>
+  .cmp { max-width: 200px; }
+  .similar { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .sim { display: grid; justify-items: center; text-align: center; gap: 4px; text-decoration: none; color: var(--ink); padding: 8px; border-radius: 10px; }
+  .sim:hover { background: var(--bg); }
+  .simname { font-weight: 600; font-size: 0.9rem; }
   .closebar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
   .close { font-size: 1.3rem; line-height: 1; padding: 4px 12px; }
   .top { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; margin-bottom: 16px; }
-  .top img { width: 160px; height: 160px; object-fit: contain; background: #fff; border-radius: var(--radius); border: 1px solid var(--line); }
+  .top img { width: 160px; height: 160px; object-fit: contain; background: var(--img-bg); border-radius: var(--radius); border: 1px solid var(--line); }
   .actions { margin: 10px 0 4px; }
   .cols { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); margin-bottom: 16px; }
   section.card { margin-bottom: 16px; }

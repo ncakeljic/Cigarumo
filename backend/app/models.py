@@ -165,3 +165,11 @@ class SamplerImport(SQLModel, table=True):
     price: Optional[float] = None
     imported_at: dt.datetime = Field(default_factory=now)
     items_json: Optional[str] = None
+
+
+class GameRound(AromaMixin, table=True):
+    """Eine Runde im Aroma-Spiel: Deine geschätzten Aromen gegen die cigarworld-Werte."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    cigar_id: int = Field(foreign_key="cigar.id", index=True)
+    played_at: dt.datetime = Field(default_factory=now)
+    score: int = 0  # 0-100

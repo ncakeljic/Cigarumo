@@ -1,8 +1,10 @@
 <script>
   import { AROMAS } from './api.js';
+  import { settings } from './settings.js';
 
   // session: bestehende Session zum Bearbeiten oder null; community: cigarworld-Aromen zum Vorbelegen
-  let { session = null, community = null, onsave, oncancel } = $props();
+  let { session = null, community = null, stock = 0, onsave, oncancel } = $props();
+  let takeOne = $state(!session && stock > 0 && $settings.take_from_humidor);
 
   const today = new Date().toISOString().slice(0, 10);
   let f = $state({
@@ -36,7 +38,8 @@
       drink: f.drink || null,
       occasion: f.occasion || null,
       notes: f.notes || null,
-      aromas: ownAromas ? aromas : null
+      aromas: ownAromas ? aromas : null,
+      take_from_humidor: !session && takeOne
     });
     saving = false;
   }
@@ -65,6 +68,9 @@
   </div>
   <label>Notizen <textarea bind:value={f.notes} placeholder="Erstes Drittel … zweites Drittel … letztes Drittel …"></textarea></label>
 
+  {#if !session && stock > 0}
+    <label class="check"><input type="checkbox" bind:checked={takeOne} /> 1 Stück aus dem Humidor nehmen (noch {stock})</label>
+  {/if}
   <label class="check"><input type="checkbox" bind:checked={ownAromas} /> Eigenes Aromaprofil eintragen</label>
   {#if ownAromas}
     <div class="aromas">

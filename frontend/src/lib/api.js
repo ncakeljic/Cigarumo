@@ -1,4 +1,20 @@
-async function request(method, path, body) {
+import { writable } from 'svelte/store';
+
+// Laufende Abrufe bei cigarworld: steuert den Ladebalken im Kopf der Seite
+export const loading = writable([]);
+let seq = 0;
+
+async function request(method, path, body, opts = {}) {
+  const token = opts.slow ? { id: ++seq, label: opts.label ?? 'Lade von cigarworld …' } : null;
+  if (token) loading.update((l) => [...l, token]);
+  try {
+    return await doRequest(method, path, body);
+  } finally {
+    if (token) loading.update((l) => l.filter((x) => x.id !== token.id));
+  }
+}
+
+async function doRequest(method, path, body) {
   const res = await fetch(`/api${path}`, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
@@ -16,11 +32,14 @@ async function request(method, path, body) {
 }
 
 export const api = {
-  get: (p) => request('GET', p),
-  post: (p, b) => request('POST', p, b ?? {}),
-  put: (p, b) => request('PUT', p, b),
-  del: (p) => request('DELETE', p)
+  get: (p, o) => request('GET', p, undefined, o),
+  post: (p, b, o) => request('POST', p, b ?? {}, o),
+  put: (p, b, o) => request('PUT', p, b, o),
+  del: (p, o) => request('DELETE', p, undefined, o)
 };
+
+// Abrufe, die cigarworld kontaktieren (zeigen den Ladebalken)
+export const CW = (label) => ({ slow: true, label });
 
 export const AROMAS = [
   { key: 'holz', label: 'Holz', color: '#9c6b3c' },

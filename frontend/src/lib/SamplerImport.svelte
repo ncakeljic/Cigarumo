@@ -1,6 +1,6 @@
 <script>
   // Vorschau eines Samplers: pro Zigarre Original oder Ersatz wählen, Zuordnung prüfen, übernehmen.
-  import { api, euro } from './api.js';
+  import { api, euro, CW } from './api.js';
 
   let { sampler, oncancel } = $props();
 
@@ -37,7 +37,7 @@
         items: rows
           .filter((r) => r.include)
           .map((r) => ({ url: chosenUrl(r) || null, name: chosenName(r), quantity: Number(r.quantity) || 1, price: chosenPrice(r) }))
-      });
+      }, CW(`Übernehme ${ready.length} Zigarren aus dem Sampler …`));
       results = res.results;
     } catch (e) {
       error = e.message;
@@ -142,8 +142,8 @@
 
 <style>
   .sampler-head { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start; }
-  .sampler-head img { width: 110px; height: 110px; object-fit: contain; background: #fff; border-radius: 10px; border: 1px solid var(--line); }
-  .note { background: #fbf1dc; border: 1px solid #ecd9ae; border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; color: var(--ink); }
+  .sampler-head img { width: 110px; height: 110px; object-fit: contain; background: var(--img-bg); border-radius: 10px; border: 1px solid var(--line); }
+  .note { background: var(--note-bg); border: 1px solid var(--note-line); border-radius: 8px; padding: 8px 10px; margin: 8px 0 0; color: var(--ink); }
   .rows { display: grid; gap: 0; }
   .item { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
   .item.off { opacity: 0.5; }

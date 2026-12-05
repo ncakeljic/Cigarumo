@@ -1,3 +1,4 @@
+/* Farben als Variablen: hell (Standard) und dunkel (Einstellung oder Systemvorgabe) */
 :root {
   --bg: #f6f1e7;
   --card: #fffdf8;
@@ -7,15 +8,63 @@
   --accent: #b5542a;
   --accent-ink: #fff;
   --head: #3b2a1f;
+  --head-ink: #f3e7d3;
+  --input-bg: #fff;
+  --img-bg: #fff;
+  --note-bg: #fbf1dc;
+  --note-line: #ecd9ae;
   --ok: #4f7a3a;
   --warn: #b0741c;
+  --bad: #a12a1a;
   --radius: 12px;
+  color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: var(--ink);
   background: var(--bg);
 }
+:root[data-theme='dark'] {
+  --bg: #17110d;
+  --card: #221913;
+  --ink: #efe4d4;
+  --ink-soft: #b59f88;
+  --line: #3a2c22;
+  --accent: #d9733f;
+  --accent-ink: #1a120d;
+  --head: #0f0b08;
+  --head-ink: #efe4d4;
+  --input-bg: #2b2018;
+  --img-bg: #f4efe6;
+  --note-bg: #3a2b17;
+  --note-line: #5c4422;
+  --ok: #8fbf6c;
+  --warn: #e0a54a;
+  --bad: #ff8a75;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    --bg: #17110d;
+    --card: #221913;
+    --ink: #efe4d4;
+    --ink-soft: #b59f88;
+    --line: #3a2c22;
+    --accent: #d9733f;
+    --accent-ink: #1a120d;
+    --head: #0f0b08;
+    --head-ink: #efe4d4;
+    --input-bg: #2b2018;
+    --img-bg: #f4efe6;
+    --note-bg: #3a2b17;
+    --note-line: #5c4422;
+    --ok: #8fbf6c;
+    --warn: #e0a54a;
+    --bad: #ff8a75;
+    color-scheme: dark;
+  }
+}
+
 * { box-sizing: border-box; }
-body { margin: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
 h1, h2, h3 { font-family: Georgia, 'Times New Roman', serif; font-weight: 600; margin: 0 0 0.5em; }
 h1 { font-size: 1.6rem; }
 h2 { font-size: 1.2rem; }
@@ -34,12 +83,19 @@ button, .btn {
 button.ghost, .btn.ghost { background: transparent; color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
 input, select, textarea {
-  font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink);
+  font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--input-bg); color: var(--ink);
 }
 textarea { width: 100%; min-height: 80px; }
 label { display: grid; gap: 4px; font-size: 0.9rem; color: var(--ink-soft); }
 .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; background: var(--line); color: var(--ink); }
-.error { color: #a12a1a; }
+.error { color: var(--bad); }
 table { border-collapse: collapse; width: 100%; }
 td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-weight: 500; color: var(--ink-soft); width: 40%; }
+img.product { background: var(--img-bg); }
+
+@media (max-width: 700px) {
+  main { padding: 12px 12px calc(84px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 1.35rem; }
+}

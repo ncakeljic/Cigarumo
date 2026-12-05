@@ -18,6 +18,9 @@ COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app ./app
 COPY --from=web /web/build ./static
+# Quellcode und Projektbeschreibung für das Komplett-Backup (Einstellungen › Backup)
+COPY . /app/source
+ENV SOURCE_DIR=/app/source
 
 EXPOSE 8000
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s \
